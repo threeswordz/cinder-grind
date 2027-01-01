@@ -123,7 +123,25 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     assert.equal((await call('document-heading', outsider)).project, null);
     await call('document-heading?projectId=' + a.id, outsider, undefined, 403); await call('document-heading?projectId=x', porn, undefined, 422); await call('document-heading', null, undefined, 401);
     // Any one voucher screen is enough; another finance permission is not.
-    for (const code of ['petty_cash', 'reimbursement']) assert.equal((await call('document-heading', await actor('PRINT_' + code.toUpperCase(), ['finance.' + code + '.view'], a.id))).company.taxId, '0000000000000');
+    for (const code of ['payment', 'petty_cash', 'reimbursement']) {
+      const permissionCode = 'finance.' + code + '.view';
+      const printer = await actor('PRINT_' + code.toUpperCase(), [permissionCode], a.id);
+      const heading = await call('document-heading', printer);
+      assert.equal(heading.company.taxId, '0000000000000');
+      assert.deepEqual(heading, { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: null });
+      assert.deepEqual(await call('document-heading?projectId=' + a.id, printer), { company: heading.company, project: { projectCode: a.projectCode, projectName: a.projectName } });
+      await call('document-heading?projectId=' + b.id, printer, undefined, 403);
+      const response = await fetch(base + '/finance/document-heading', { headers: { cookie: 'erp_session=' + printer.issued.sessionToken } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual((await response.json() as any).data, heading);
+      assert.equal((await db.rolePermission.deleteMany({ where: { roleId: printer.role.id, permission: { permissionCode } } })).count, 1);
+      await call('document-heading', printer, undefined, 403);
+      await call('document-heading?projectId=' + a.id, printer, undefined, 403);
+    }
+    const allProjectsOnly = await actor('ALL_PROJECTS_ONLY', ['projects.access_all'], a.id);
+    await call('document-heading', allProjectsOnly, undefined, 403);
+    await call('document-heading?projectId=' + a.id, allProjectsOnly, undefined, 403);
     await call('document-heading', nobody, undefined, 403); await call('document-heading?projectId=' + a.id, nobody, undefined, 403);
 
     // Customer side: output VAT on an issued invoice, and tax the customer withheld needs the certificate.

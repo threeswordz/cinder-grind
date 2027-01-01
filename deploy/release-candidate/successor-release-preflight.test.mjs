@@ -1287,8 +1287,8 @@ const successorReviewBlobs = {
   // Browser menu-animation guard; test fixture only (#382).
   // Dependency advisories and whole-API route protection (#472).
   'apps/web/package.json': '07c7b25f54e78e03b3b95b78aff17b454b07e80d',
-  'deploy/uat/gl04-gl07-source-assurance.mjs': 'c164f1eff3a384b0e040d4322702a629fa346321',
-  'deploy/uat/gl04-gl07-source-assurance.test.mjs': '96d72eb3a628bb2d059441c76c656d8e6562e763',
+  'deploy/uat/gl04-gl07-source-assurance.mjs': '948609f9a2dd03bcc5c708b9dfab67e92fdad550',
+  'deploy/uat/gl04-gl07-source-assurance.test.mjs': 'dbad7ff1a11b209a07b4c7d83fb62f0c1dfff0ee',
   // XP-04 full order cost allocation (#471).
   'apps/api/src/procurement/xp-budget-charge-allocation.test.mjs': 'e79436d3a2cef7cefdc21c414b98ad98aaa1da24',
   'apps/api/src/procurement/xp-budget-charge-allocation.ts': 'a69fb69c4ff9a79d78b334ad1807e73ed26cd982',
@@ -1467,7 +1467,7 @@ const successorReviewBlobs = {
   // Tax records and monthly tax reports (ACC01.3).
   'apps/api/src/finance/tax-record-contract.ts': '693867c1629736a4adb4cbf9868a7e296c8f5665',
   'apps/api/src/finance/tax-record.controller.ts': 'f1a5c43e67b17b8442f4628caa6febcc5d335caa',
-  'apps/api/src/finance/tax-record.integration.spec.ts': '07f49697a944bfcc530b8765c7d0651af1cc3261',
+  'apps/api/src/finance/tax-record.integration.spec.ts': '9ba87f3f6142b9da1e7f5e313067fab1a12a2871',
   'apps/api/src/finance/tax-record.service.ts': '8bd8dfa0a544bff973c50b6614e9fb452afc9443',
   'apps/api/src/finance/tax-record.spec.ts': 'd496bf62599bef58df082e5709aa34de88e478a3',
   'apps/web/src/finance/TaxRecordPanel.tsx': 'a3c9fc9b78adf6cc91cdb8f445e072cc4cd6aaa8',
@@ -1623,7 +1623,10 @@ const successorReviewBlobs = {
   'apps/api/src/accounting/tax-ledger-reconciliation.service.ts': 'd9abc3dd8beb695d5851313144f3707e566f7a07',
   'apps/api/src/accounting/tax-ledger-reconciliation.test.mjs': '047515e49513f726e056f09bf5de0d0d1cb4169b',
   'apps/api/src/accounting/tax-ledger-reconciliation.ts': 'ac4796c9d564b39491fca6838e7bbf3ea1be7bd7',
-  'apps/api/src/finance/company-identity.controller.ts': '313ddd5d1c017a4b77e8d48dbf55929ea6c70e16',
+  'apps/api/src/authorization/permissions.decorator.ts': '0ecb1144826a137cbbefbb981173f10cd2ab1510',
+  'apps/api/src/authorization/permission.guard.ts': 'fc398aacba0de2bebedfa8ebfee38308f4152d65',
+  'apps/api/src/authorization/permission.guard.spec.ts': '637b09f1110e8dc5a59741e7b50e873b983ca49b',
+  'apps/api/src/finance/company-identity.controller.ts': '3ff90391e7e49482256c51a5c26906a09c9defc6',
   'apps/web/src/accounting/ledger-book-report-view.tsx': '6ab82db268c794cbaa78c59e10f1accc0acab1a4',
   'apps/web/src/accounting/tax-ledger-policy.ts': '42241b42415f37baa4a54a3ca29b8b4d3ca419ed',
   'apps/web/src/accounting/tax-ledger-view.tsx': '0d3263b014d4dcd9cda3e712e0981b13b5f9391a',

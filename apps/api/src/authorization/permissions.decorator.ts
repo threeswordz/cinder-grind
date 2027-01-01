@@ -5,3 +5,9 @@ export const REQUIRED_PERMISSIONS_KEY = 'construction_erp_required_permissions';
 export function RequirePermissions(...permissions: string[]) {
   return SetMetadata(REQUIRED_PERMISSIONS_KEY, permissions);
 }
+
+export const REQUIRED_ANY_PERMISSIONS_KEY = 'construction_erp_required_any_permissions';
+
+export function RequireAnyPermissions(...permissions: string[]): MethodDecorator {
+  return SetMetadata(REQUIRED_ANY_PERMISSIONS_KEY, permissions);
+}

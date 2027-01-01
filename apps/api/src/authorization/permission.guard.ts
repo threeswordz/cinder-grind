@@ -12,6 +12,7 @@ import { AuthorizationService } from './authorization.service';
 import { permissionAdmission } from './permission-admission';
 import {
   REQUIRED_PERMISSIONS_KEY,
+  REQUIRED_ANY_PERMISSIONS_KEY,
 } from './permissions.decorator';
 
 @Injectable()
@@ -39,7 +40,13 @@ export class PermissionGuard implements CanActivate {
       });
     }
 
-    if (decision !== 'ALLOW') {
+    const classAny = this.reflector.get<unknown>(REQUIRED_ANY_PERMISSIONS_KEY, context.getClass());
+    const methodAny = this.reflector.get<unknown>(REQUIRED_ANY_PERMISSIONS_KEY, context.getHandler());
+    const alternative = permissionAdmission(auth, methodAny, permissions =>
+      auth !== undefined && new Set(permissions).size === permissions.length &&
+      permissions.some(code => this.authorization.hasPermission(auth, code)));
+
+    if (decision !== 'ALLOW' || classAny !== undefined || alternative !== 'ALLOW') {
       throw new ForbiddenException({
         code: 'PERMISSION_DENIED',
         detail: 'You do not have permission to perform this action.',

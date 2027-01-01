@@ -2,6 +2,8 @@ import { Controller, Get, Header, Query, Req, UnprocessableEntityException, UseG
 
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
+import { PermissionGuard } from '../authorization/permission.guard';
+import { RequireAnyPermissions } from '../authorization/permissions.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { stepContext as context, stepDenied } from './finance-step';
@@ -12,11 +14,12 @@ const voucherScreens = ['finance.payment.view', 'finance.petty_cash.view', 'fina
 
 /** The heading of a printed internal document: the signed-in Company and, when asked, one of its own Projects. */
 @Controller('finance/document-heading')
-@UseGuards(AuthGuard)
+@UseGuards(AuthGuard, PermissionGuard)
 export class CompanyIdentityController {
   constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService) {}
 
   @Get()
+  @RequireAnyPermissions('finance.payment.view', 'finance.petty_cash.view', 'finance.reimbursement.view')
   @Header('Cache-Control', 'private, no-store')
   async heading(@Req() r: AuthenticatedRequest, @Query('projectId') projectId: unknown) {
     const auth = context(r).auth;

@@ -189,3 +189,33 @@ test('an unprotected, misordered, renamed or commented-out route fails',()=>{
  assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard, PermissionGuard)'+rights+'\ny(){}',{exceptions:service}),['STALE_EXCEPTION']);
  assert.deepEqual(run('@Get( {'),['a.ts: SOURCE_PARSE_ERROR']);
 });
+
+test('explicit method any-of requires a valid literal list and never bypasses route protection',()=>{
+ const run=(method,{classDecorators='',exceptions=new Map()}={})=>
+  inspectRouteProtection(new Map([['a.ts',"@Controller('a')\n"+classDecorators+"\nclass A {\n"+method+"\nx(){}\n}"]]),exceptions).problems.map(p=>p.replace('a.ts#A.x: ',''));
+ const guards='@Get()\n@UseGuards(AuthGuard, PermissionGuard)\n';
+ const any="@RequireAnyPermissions('a.view', 'b.view')";
+ const all="\n@RequirePermissions('a.admin')";
+ assert.deepEqual(run(guards+any),[]);
+ assert.deepEqual(run(guards+any+all),[]);
+ assert.deepEqual(run(guards+"@RequireAnyPermissions('a.view')"),[]);
+ for(const invalid of [
+  '@RequireAnyPermissions()', "@RequireAnyPermissions('')", "@RequireAnyPermissions(' a.view')",
+  "@RequireAnyPermissions('a.view ')", '@RequireAnyPermissions(variable)', "@RequireAnyPermissions('a.view' + '.extra')",
+  '@RequireAnyPermissions(...permissions)', '@RequireAnyPermissions(null)', "@RequireAnyPermissions('a.view','a.view')",
+  any+'\n'+any,
+ ]){
+  assert.deepEqual(run(guards+invalid),['ANY_PERMISSION_DECLARATION_INVALID','PERMISSION_NOT_DECLARED'],invalid);
+  assert.deepEqual(run(guards+invalid+all),['ANY_PERMISSION_DECLARATION_INVALID'],invalid);
+ }
+ assert.deepEqual(run(guards+'// '+any),['PERMISSION_NOT_DECLARED']);
+ assert.deepEqual(run(guards+any,{classDecorators:any}),['ANY_PERMISSION_DECLARATION_INVALID','PERMISSION_NOT_DECLARED']);
+ assert.deepEqual(run(guards+all,{classDecorators:any}),['ANY_PERMISSION_DECLARATION_INVALID']);
+ assert.deepEqual(run('@Get()\n@UseGuards(AuthGuard)\n'+any),['PERMISSION_GUARD_MISSING']);
+ assert.deepEqual(run('@Get()\n@UseGuards(PermissionGuard, AuthGuard)\n'+any),['PERMISSION_GUARD_BEFORE_AUTH']);
+ assert.deepEqual(run(guards.replace('@Get()','@Post()')+any),['CSRF_GUARD_MISSING']);
+ assert.deepEqual(run('@Post()\n@UseGuards(AuthGuard, CsrfGuard, PermissionGuard)\n'+any),[]);
+ for(const kind of ['PUBLIC','SERVICE']){
+  assert.deepEqual(run(guards+any,{exceptions:new Map([['a.ts#A.x',kind]])}),['ANY_PERMISSION_ON_EXCEPTION']);
+ }
+});
