@@ -45,7 +45,7 @@ test('ACC-05 tax records, approved documents, papers and the sealed ledger are c
     };
     type Actor = Awaited<ReturnType<typeof actor>>;
     const read = [entry + 'view', 'projects.access_all', bills + 'view', ar + 'view', pay + 'view', income + 'view'];
-    const porn = await actor('PORN', [bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', ar + 'view', ar + 'create', ar + 'edit', ar + 'submit', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', income + 'view', income + 'prepare', income + 'receive']);
+    const porn = await actor('PORN', [bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', ar + 'view', ar + 'create', ar + 'edit', ar + 'submit', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', income + 'view', income + 'prepare', income + 'receive', 'documents.document.view']);
     const nancy = await actor('NANCY', [bills + 'view', bills + 'approve', ar + 'view', ar + 'approve', pay + 'view', pay + 'approve', income + 'view', income + 'approve']);
     const mapper = await actor('MAPPER', [op + 'preview', op + 'rule.prepare', op + 'invoice.rule.prepare', op + 'tax.review', 'finance.ap.view', 'finance.ar.view', bills + 'view', ar + 'view', pay + 'view']);
     const checker = await actor('CHECKER', [op + 'preview', op + 'rule.review', op + 'rule.approve', op + 'invoice.rule.review', op + 'invoice.rule.approve', op + 'tax.review', 'finance.ap.view', 'finance.ar.view', bills + 'view', ar + 'view', pay + 'view']);
