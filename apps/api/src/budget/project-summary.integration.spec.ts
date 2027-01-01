@@ -31,7 +31,9 @@ test('Project summary and seven-function disclosure use actual persisted HTTP au
     }
     const financeCodes=['finance.client_invoice.view','finance.client_invoice.create','finance.client_invoice.submit','finance.client_invoice.approve','finance.payment.view','finance.payment.create','finance.payment.submit','finance.payment.approve','finance.payment.cancel','cost.variation.view','cost.variation.create','cost.variation.submit','cost.variation.approve'];
     for(const permissionCode of financeCodes){const permission=await db.permission.upsert({where:{permissionCode},update:{},create:{permissionCode,moduleCode:'TEST'}});await db.rolePermission.create({data:{roleId:f.role.id,permissionId:permission.id}});}
-    const maker={...f.maker,permissions:[...f.maker.permissions,...financeCodes]},checker={...f.checker,permissions:[...f.checker.permissions,...financeCodes]};
+    const makerSession=await sessions.create(await db.user.findUniqueOrThrow({where:{id:f.maker.userId}}));
+    const maker=(await sessions.resolve(makerSession.sessionToken))!;assert.ok(maker);
+    const checker={...f.checker,permissions:[...f.checker.permissions,...financeCodes]};
     const numbers=new NumberSequenceService(db),invoices=new ClientInvoiceService(db,f.access,f.approvals,f.audit,numbers),payments=new PaymentService(db,f.access,f.approvals,f.audit,numbers),variations=new ProjectVariationService(db,f.access,f.approvals,f.audit);
     for(const [entityType,prefix] of [['CLIENT_INVOICE','CI'],['PAYMENT','PAY']] as const)await db.numberSequence.create({data:{companyId:f.company.id,entityType,sequenceCode:entityType,formatTemplate:prefix+'YYMM-###',resetRule:'MONTHLY'}});
     for(const entityType of ['CLIENT_INVOICE','PAYMENT','PROJECT_VARIATION'])await db.approvalWorkflow.create({data:{companyId:f.company.id,entityType,workflowCode:entityType,workflowName:entityType,steps:{create:{stepNo:1,stepName:'Checker',requiredApprovals:1,stepRoles:{create:{roleId:f.role.id}}}}}});

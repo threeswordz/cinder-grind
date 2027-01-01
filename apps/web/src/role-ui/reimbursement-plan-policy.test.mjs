@@ -9,6 +9,7 @@ test('a site claim is checked, approved, paid and confirmed by the right people'
  assert.deepEqual(claimActions(claim(),manager),['review','reject']);assert.deepEqual(claimActions(claim(),nancy),[]);assert.deepEqual(claimActions(claim(),store),['cancel']);
  assert.deepEqual(claimActions(claim({needsReview:false}),nancy),['approve','reject']);assert.deepEqual(claimActions(claim({needsReview:false,claimant:{id:'n'}}),nancy),['cancel']);
  assert.deepEqual(claimActions(claim({state:'REVIEWED',reviewedBy:{id:'n'}}),nancy),['reject']);assert.deepEqual(claimActions(claim({state:'APPROVED'}),porn),['pay']);
+ assert.deepEqual(claimActions(claim({state:'APPROVED',claimant:{id:'p'}}),porn),['cancel']);
  const sent=claim({state:'PAID',paymentMethod:'TRANSFER'});assert.deepEqual(claimActions(sent,store),['receive']);assert.deepEqual(claimActions(sent,porn),['fail']);assert.deepEqual(claimActions(claim({state:'PAID',paymentMethod:'CASH'}),porn),[]);
  assert.equal(claimStatus(claim()),'Waiting for site check');
 });

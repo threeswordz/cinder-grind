@@ -1,7 +1,7 @@
 // INF02: transport-neutral byte identity for encrypted recovery copies.
 // This does not authenticate plaintext, prove offsite location, or authorize restore.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpathSync } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -48,7 +48,7 @@ export async function encryptedCopyEvidence({root, receiptSha256, expectedFinger
   require(expectedFingerprint === undefined || fingerprint === expectedFingerprint);
   return {status:expectedFingerprint === undefined ? 'ENCRYPTED_COPY_FINGERPRINT_CREATED' : 'ENCRYPTED_COPY_BYTES_MATCH',fingerprint,receiptSha256,artifactCount:FILES.length,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};
 }
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
   const [mode, root, receiptSha256, expectedFingerprint] = process.argv.slice(2);
   try {
     require((mode === 'fingerprint' && process.argv.length === 5) || (mode === 'compare' && process.argv.length === 6));

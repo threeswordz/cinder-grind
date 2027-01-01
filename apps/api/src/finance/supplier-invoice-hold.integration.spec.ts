@@ -39,9 +39,9 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', bills = 'finance.supplier_invoice.';
-    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
-    const jai = await actor('PURCHASING', [bills + 'view', 'procurement.po.edit'], a.id), both = await actor('BOTH', [bills + 'view', bills + 'edit', 'procurement.po.edit'], a.id);
-    const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
+    const porn = await actor('ACCOUNTING', ['documents.document.view', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', 'finance.cheque.view', 'finance.cheque.track', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
+    const jai = await actor('PURCHASING', ['documents.document.view', bills + 'view', 'procurement.po.edit'], a.id), both = await actor('BOTH', ['documents.document.view', bills + 'view', bills + 'edit', 'procurement.po.edit'], a.id);
+    const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', 'finance.cheque.view', 'finance.cheque.sign', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [bills + 'view', bills + 'edit', 'procurement.po.edit'], b.id);
     type Actor = typeof jai;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201, headers = {}) => {
@@ -100,6 +100,10 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
     await step(one, 'release', porn, 1, { reviewPin: 'a'.repeat(64) }, 409); await step(one, 'correct', porn, 1, fix, 403); await step(one, 'correct', jai, 0, fix, 409);
     await step(one, 'correct', jai, 1, { ...fix, evidence: fix.evidence.slice(1) }, 422);
     await step(one, 'correct', jai, 1, { ...fix, evidence: [...fix.evidence.slice(1), { kind: 'CORRECTED_INVOICE', documentId: await file(b.id) }] }, 422);
+    const mixed = await correction();
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: jai.user.id } }), /Unsupported Document Link entity type/);
+    await db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'PAYMENT', entityId: waiting.id, linkedByUserId: jai.user.id } });
+    await step(one, 'correct', jai, 1, mixed, 422);
     await step(one, 'correct', jai, 1, fix); await assert.rejects(payable(), held);
     await step(one, 'return', jai, 2, { note: 'x' }, 403); await step(one, 'return', porn, 2, { note: 'Receipt is missing' });
     assert.deepEqual([(await row(one, jai)).actions, (await row(one)).actions], [['correct'], []]);
@@ -134,8 +138,53 @@ test('ACC03.3 a held supplier invoice cannot be approved or paid until the corre
     await step(two, 'hold', porn, 3, why); await assert.rejects(approve(two), held);
     assert.equal((await db.supplierInvoice.findUniqueOrThrow({ where: { id: two } })).state, 'SUBMITTED');
     await bill('5.00');
+    // A payment already approved cannot be sent, paid in cash or moved along by cheque while its bill is held.
+    const paper = async (paymentId: string, ...kinds: string[]) => Promise.all(kinds.map(async kind => ({ kind, documentId: (await db.document.create({ data: { companyId: company.id, documentTypeId: type.id,
+      fileName: 'evidence.pdf', storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1, uploadedByUserId: porn.user.id, checksum: randomUUID().replaceAll('-', '').repeat(2),
+      links: { create: [['PROJECT', a.id], ['PAYMENT', paymentId]].map(([entityType, entityId]) => ({ entityType: entityType!, entityId: entityId!, linkedByUserId: porn.user.id })) } } })).id })));
+    const approved = async (invoiceId: string, amount: string) => { const made = await settle(invoiceId, amount);
+      await payments.submit({ auth: porn.auth }, made.id, paymentFlow, randomUUID()); await payments.approve({ auth: nancy.auth }, made.id, randomUUID(), 'Synthetic'); return made.id; };
+    const three = await bill('100.00');
+    const [transfer, cash, toPrepare, toSign, toDeliver, onItsWay, racing] = [await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00'),
+      await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00'), await approved(three, '10.00')];
+    let cheques = 0;
+    const prepare = (id: string, status?: number) => call('payments/' + id + '/cheques', porn, { requestKey: randomUUID(), bankName: 'Bank', accountNumber: '1234567890', chequeNumber: String(++cheques).padStart(8, '0'), chequeDate: '2026-01-06' }, status);
+    const act = async (cheque: any, action: string, who: Actor, extra = {}, status?: number) => call('cheques/' + cheque.id + '/' + action, who, { requestKey: randomUUID(), expectedVersion: cheque.version, ...extra }, status);
+    const send = (id: string, evidence: unknown, status?: number) => call('payments/' + id + '/proof/send', porn, { requestKey: randomUUID(), expectedVersion: 0, date: '2026-01-06', reference: 'TRX', evidence }, status);
+    const paidCash = (id: string, evidence: unknown, status?: number) => call('payments/' + id + '/proof/cash', porn, { requestKey: randomUUID(), expectedVersion: 0, date: '2026-01-06', recipientName: 'Synthetic Payee', note: 'Office', evidence }, status);
+    const signing = await prepare(toSign);
+    const delivering = (await act(await prepare(toDeliver), 'sign', nancy)) as any;
+    await send(onItsWay, await paper(onItsWay, 'TRANSFER_SLIP'));
+    await step(three, 'hold', porn, 0, why);
+    const slip = await paper(transfer, 'TRANSFER_SLIP'), voucher = await paper(cash, 'SIGNED_VOUCHER', 'RECIPIENT_RECEIPT');
+    const delivery = { recipientName: 'Synthetic Payee', date: '2026-01-06', evidence: await paper(toDeliver, 'CHEQUE_COPY', 'DELIVERY_PROOF') };
+    for (const attempt of [() => send(transfer, slip, 422), () => paidCash(cash, voucher, 422), () => prepare(toPrepare, 422),
+      () => act(signing, 'sign', nancy, {}, 422), () => act(delivering, 'deliver', porn, delivery, 422)]) assert.equal((await attempt()).code, 'SUPPLIER_INVOICE_ON_HOLD');
+    // Money already on its way is still recorded truthfully.
+    await call('payments/' + onItsWay + '/proof/confirm', porn, { requestKey: randomUUID(), expectedVersion: 1, date: '2026-01-07', evidence: await paper(onItsWay, 'BANK_CONFIRMATION', 'RECIPIENT_PROOF') });
+    await act(delivering, 'cancel', porn, { reason: 'Held bill', evidence: await paper(toDeliver, 'CANCELLATION_EVIDENCE') });
+    await step(three, 'correct', jai, 1, await correction());
+    const checked = await row(three);
+    await step(three, 'release', porn, 2, { reviewPin: checked.reviewPin });
+    await send(transfer, slip); await paidCash(cash, voucher); await prepare(toPrepare); await act(signing, 'sign', nancy);
+
+    // A hold that gets in first stops a transfer that was already waiting behind it.
+    const waiters = async (count: number) => { for (let tries = 0; tries < 200; tries++) {
+      const [found] = await db.$queryRaw<Array<{ n: number }>>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'`;
+      if (found!.n >= count) return; await new Promise(done => setTimeout(done, 25)); } assert.fail('Nothing waited for the invoice lock.'); };
+    const post = (path: string, body: unknown) => fetch(base + '/finance/' + path, { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + porn.issued.sessionToken, 'x-csrf-token': porn.issued.csrfToken }, body: JSON.stringify(body) });
+    const last = { requestKey: randomUUID(), expectedVersion: 0, date: '2026-01-06', reference: 'TRX', evidence: await paper(racing, 'TRANSFER_SLIP') };
+    let holding!: Promise<Response>, sending!: Promise<Response>;
+    await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM supplier_invoices WHERE id=${three}::uuid FOR UPDATE`;
+      holding = post('invoice-holds/' + three + '/hold', { requestKey: randomUUID(), expectedVersion: 3, ...why }); await waiters(1);
+      sending = post('payments/' + racing + '/proof/send', last); await waiters(2);
+    }, { timeout: 20_000 });
+    assert.deepEqual([(await holding).status, (await sending).status], [201, 409]);
+    assert.equal((await post('payments/' + racing + '/proof/send', last)).status, 422);
+
     // Open holds are listed before released ones, and other projects see nothing.
-    assert.deepEqual((await list()).holds.map((x: any) => x.state), ['HELD', 'RELEASED']);
+    assert.deepEqual((await list()).holds.map((x: any) => x.state), ['HELD', 'HELD', 'RELEASED']);
     await call('projects/' + a.id + '/invoice-holds', outsider, undefined, 403);
     assert.deepEqual((await call('projects/' + b.id + '/invoice-holds', outsider)).holds, []);
     console.log('SUPPLIER_INVOICE_HOLD_NATIVE_PASS');

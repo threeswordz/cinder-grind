@@ -340,13 +340,21 @@ export class GoodsReceiptService {
     if (!receipt.approvalInstanceId || !receipt.submittedByUserId || receipt.postedAt) {
       throw new ConflictException({ code: 'RECEIPT_NOT_SUBMITTED' });
     }
-    const result = await this.approvals.reject(
-      receipt.approvalInstanceId, context.auth, receipt.createdByUserId, comment,
-    );
-    await this.audit.record({
-      ...context, entityType: 'GOODS_RECEIPT', entityId: id,
-      action: 'REJECT', newValues: { approvalState: result.approvalState },
-    });
+    // The decision and its audit row commit together, or neither does.
+    const result = await this.prisma.$transaction(async (tx) => {
+      const result = await this.approvals.reject(
+        receipt.approvalInstanceId!,
+        context.auth,
+        receipt.createdByUserId,
+        comment,
+        tx,
+      );
+      await this.audit.record({
+        ...context, entityType: 'GOODS_RECEIPT', entityId: id,
+        action: 'REJECT', newValues: { approvalState: result.approvalState },
+      }, tx);
+      return result;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return this.get(context.auth, id);
   }
 

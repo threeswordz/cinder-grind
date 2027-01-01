@@ -289,3 +289,64 @@ test('someone who has left can be paid a correction of a paid period, and nothin
   assert.deepEqual([later.employeeCode, later.correctable.map((p: any) => [p.periodStart, p.net, p.input.workedMinutes])], ['T2', [['2026-01-01', '4136.00', 5280]]]);
   assert.equal((await half.step('save', s.hr, { lines: [line(leaves, { corrections: [{ periodStart: '2026-02-01', note: 'x', ...figure() }] })] }, 409)).code, 'PAYROLL_CORRECTION_INVALID');
 });
+
+test('a hire recorded after the first half was approved does not block the month', async () => {
+  const s = await site(), old = await s.hire('T1'); await s.rates(old, '30000'); await s.settings();
+  const first = await s.start('2026-01-01'), second = await s.start('2026-01-16');
+  const late = await s.hire('T2', 'MONTHLY', '2026-01-10'); await s.rates(late, '15000', 0, '2026-01-10');
+  const stated = { lines: [line(old), line(late, { priorSso: { employee: '0', company: '0' } })] };
+  // While the first half is still open nothing can be stated for it.
+  await second.step('save', s.hr, stated);
+  assert.ok((await second.person('T2')).problems.includes('FIRST_HALF_SSO_UNKNOWN'));
+  // It was approved before the hire was recorded, so only HR knows what was already taken.
+  await s.employ(late, { payBasis: 'MONTHLY', startDate: '2026-01-16' });
+  await s.approve(first, [line(old)]);
+  await s.employ(late, { payBasis: 'MONTHLY', startDate: '2026-01-10' });
+  await second.step('save', s.hr, stated);
+  assert.deepEqual((await second.person('T2')).problems, []);
+  await second.step('review', s.hr); await second.step('approve', s.finance);
+  assert.equal((await second.step('pay', s.finance, { payments: [{ employeeId: old, amount: '1.00', paidOn: '2026-01-30', reference: 'SYN' }] }, 409)).code, 'PAYROLL_PAYMENT_DATE');
+});
+
+test('correcting a first half keeps the month inside the social security limit', async () => {
+  const s = await site(), person = await s.hire('T1'); await s.rates(person, '30000'); await s.settings();
+  const absent = { time: ['05', '06', '07', '08', '09'].map(d => ({ date: '2026-01-' + d, kind: 'ABSENT', minutes: 480 })) };
+  const first = await s.start('2026-01-01'); await s.approve(first, [line(person, absent)]); await first.pay(person, (await first.person('T1')).result.net);
+  const second = await s.start('2026-01-16'); await s.approve(second, [line(person)]);
+  assert.deepEqual([(await first.person('T1')).result.sso, (await second.person('T1')).result.sso], ['500.00', '375.00']);
+  const february = await s.start('2026-02-01'), fix = { lines: [line(person, { corrections: [{ periodStart: '2026-01-01', note: 'Not absent', ...figure() }] })] };
+  await february.step('save', s.hr, fix);
+  // The second half is not transferred yet, so it cannot be adjusted.
+  assert.ok((await february.person('T1')).problems.includes('SECOND_HALF_NOT_TRANSFERRED'));
+  await second.pay(person, (await second.person('T1')).result.net);
+  await february.step('save', s.hr, { lines: [] });
+  const shown = await february.person('T1');
+  assert.deepEqual(shown.problems, []);
+  assert.deepEqual(shown.result.corrections.map((c: any) => [c.periodStart, c.automatic === true, c.after.sso, c.after.company.sso]), [['2026-01-01', false, '750.00', '750.00'], ['2026-01-16', true, '125.00', '125.00']]);
+  assert.deepEqual(shown.result.corrections[1].changes, [{ code: 'SSO', amount: '250.00' }]);
+  await february.step('review', s.hr); await february.step('approve', s.finance); await february.pay(person, shown.result.net);
+  // Both periods now stand on the corrected figures, and a later correction starts from them.
+  const later = await s.start('2026-02-16');
+  assert.deepEqual((await later.person('T1')).correctable.map((p: any) => p.periodStart), ['2026-02-01', '2026-01-16', '2026-01-01']);
+  await later.step('save', s.hr, { lines: [line(person, { corrections: [{ periodStart: '2026-01-01', note: 'Tax', ...figure({ tax: '10' }) }] })] });
+  assert.deepEqual((await later.person('T1')).result.corrections.map((c: any) => c.periodStart), ['2026-01-01']);
+});
+
+test('a period with nobody employed cannot be started, and rates reach everyone who still needs them', async () => {
+  const s = await site(), stays = await s.hire('T1'), short = await s.hire('T2', 'DAILY', '2026-01-02'), coming = await s.hire('T3', 'MONTHLY', '2099-01-01');
+  await s.employ(short, { payBasis: 'DAILY', startDate: '2026-01-02', endDate: '2026-01-09' });
+  assert.equal((await s.call('/runs', s.hr, { periodStart: '2024-12-16' }, 409)).code, 'PAYROLL_NO_PEOPLE');
+  assert.equal(await db.hrPayrollRun.count({ where: { companyId: s.companyId } }), 0);
+  await s.start('2026-01-01');
+  const listed = (await s.call('', s.hr)).employees.map((e: any) => e.id);
+  for (const id of [stays, short, coming]) assert.ok(listed.includes(id));
+
+  // The welfare fund balance before ERP says up to when it counts and where it comes from.
+  const opening = { expectedVersion: 0, effectiveFrom: '2026-01-01', baseRate: '30000', position: '0', housingFood: '0', telephone: '0', vehicleCare: '0', fundOpeningEmployee: '100', fundOpeningCompany: '200' };
+  await s.call('/employees/' + stays + '/rates', s.hr, opening, 422);
+  await s.call('/employees/' + stays + '/rates', s.hr, { ...opening, fundOpeningAsOf: '2099-01-01', fundOpeningSource: 'Synthetic ledger' }, 422);
+  await s.call('/employees/' + stays + '/rates', s.hr, { ...opening, fundOpeningEmployee: null, fundOpeningCompany: null, fundOpeningSource: 'Synthetic ledger' }, 422);
+  await s.call('/employees/' + stays + '/rates', s.hr, { ...opening, fundOpeningAsOf: '2025-12-31', fundOpeningSource: 'Synthetic ledger' });
+  const stored = (await s.call('', s.hr)).employees.find((e: any) => e.id === stays).profiles[0].rates;
+  assert.deepEqual([stored.fundOpeningAsOf, stored.fundOpeningSource], ['2025-12-31', 'Synthetic ledger']);
+});

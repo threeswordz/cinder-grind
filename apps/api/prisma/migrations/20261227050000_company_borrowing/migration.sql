@@ -313,7 +313,9 @@ RETURNS TABLE(kind text,source_id uuid,occurred_on date,amount numeric,project_i
   FROM public.supplier_advances a JOIN public.payments p ON p.id=a.payment_id JOIN public.suppliers s ON s.id=a.supplier_id WHERE a.company_id=cid AND p.state='APPROVED' AND p.currency_code='THB'
   UNION ALL
   SELECT CASE e.action WHEN 'APPLY' THEN 'DEPOSIT_DEDUCTED' ELSE 'DEPOSIT_REFUNDED' END,e.id,COALESCE(e.occurred_on,(e.recorded_at AT TIME ZONE 'Asia/Bangkok')::date),e.amount,e.project_id,s.supplier_name
-  FROM public.supplier_advance_events e JOIN public.supplier_advances a ON a.id=e.advance_id JOIN public.suppliers s ON s.id=a.supplier_id WHERE e.company_id=cid AND e.action IN ('APPLY','REFUND') AND a.currency_code='THB'
+  -- Cancelling the deposit payment gives its deductions back to the bill, so they are no longer movements.
+  FROM public.supplier_advance_events e JOIN public.supplier_advances a ON a.id=e.advance_id JOIN public.payments p ON p.id=a.payment_id JOIN public.suppliers s ON s.id=a.supplier_id
+  WHERE e.company_id=cid AND e.action IN ('APPLY','REFUND') AND a.currency_code='THB' AND p.state='APPROVED'
   UNION ALL
   SELECT 'SUBCONTRACTOR_PAID',p.id,p.payment_date,p.amount,p.project_id,p.payment_number||' · '||s.subcontractor_name
   FROM public.payments p JOIN public.subcontractors s ON s.id=p.subcontractor_id WHERE p.company_id=cid AND p.payment_direction='OUTBOUND' AND p.state='APPROVED' AND p.currency_code='THB'
@@ -332,7 +334,9 @@ RETURNS TABLE(kind text,source_id uuid,occurred_on date,amount numeric,project_i
   WHERE e.company_id=cid AND e.action='RETURN'
   UNION ALL
   -- Borrowed money is a debt. It has its own movements and never uses those of income.
-  SELECT 'BORROWING_'||b.lender_kind||CASE r.method WHEN 'CASH' THEN '_CASH' ELSE '_BANK' END,r.id,r.received_on,r.amount,NULL::uuid,b.lender_name||' · '||b.agreement_reference
+  SELECT 'BORROWING_'||b.lender_kind||CASE r.method WHEN 'CASH' THEN '_CASH' ELSE '_BANK' END,r.id,r.received_on,r.amount,NULL::uuid,
+   -- The lender and the agreement stay behind the borrowing right, as in the accountant file.
+   CASE b.lender_kind WHEN 'DIRECTOR' THEN 'Borrowed from a director' WHEN 'LENDER' THEN 'Borrowed from a finance company' ELSE 'Borrowed from an individual' END
   FROM public.borrowing_receipts r JOIN public.company_borrowings b ON b.id=r.borrowing_id WHERE r.company_id=cid AND r.state='CONFIRMED'
   UNION ALL
   SELECT l.kind||'_BACK',r.id,(e.recorded_at AT TIME ZONE 'Asia/Bangkok')::date,l.amount,l.project_id,l.detail

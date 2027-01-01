@@ -44,15 +44,25 @@ const incomeListed = ({ id, version, income: i }: Prisma.OtherIncomeEventGetPayl
 const loanSelect = { id: true, amount: true, method: true, receivedOn: true, reference: true, state: true, borrowing: { select: { lenderName: true } } } satisfies Prisma.BorrowingReceiptSelect;
 const loanListed = (r: Prisma.BorrowingReceiptGetPayload<{ select: typeof loanSelect }>): Listed => ({ ...other(r.id, 'Borrowing', r.borrowing.lenderName, r.receivedOn, 'INBOUND', r.amount), paymentMethod: r.method === 'CHEQUE' ? 'Cheque' : 'Bank transfer', reference: r.reference, state: r.state === 'CONFIRMED' ? 'APPROVED' : 'FAILED' });
 // Salaries appear as one bank transfer without names; individual pay stays in Payroll.
-const salaryListed = (row: { id: string; paidOn: Date; periodStart: Date; periodEnd: Date; amount: Prisma.Decimal }) => other(row.id, 'Salaries', day(row.periodStart) + ' to ' + day(row.periodEnd), row.paidOn, 'OUTBOUND', row.amount);
+const salaryListed = (row: { id: string; paidOn: Date; periodStart: Date; periodEnd: Date; amount: Prisma.Decimal }, stands = true): Listed => ({ ...other(row.id, 'Salaries', day(row.periodStart) + ' to ' + day(row.periodEnd), row.paidOn, 'OUTBOUND', row.amount), state: stands ? 'APPROVED' : 'FAILED' });
+// Everything besides an ordinary payment that a statement line can show.
+type Kind = 'REIMBURSEMENT' | 'SALARY' | 'CASH' | 'INCOME' | 'BORROWING';
+type Source = { kind: Kind; item: Listed; open: boolean };
+// The facts of a movement as they were when the month was checked, or when it was linked late. A later change does not rewrite them.
+type Facts = ReturnType<typeof facts>;
+const facts = ({ id: _, state: __, paymentDate, amount, ...rest }: Listed) => ({ ...rest, paymentDate: paymentDate.toISOString(), amount: amount.toFixed(2) });
+const recalled = (id: string, state: string, { paymentDate, amount, ...rest }: Facts): Listed => ({ ...rest, id, state: state as Listed['state'], paymentDate: new Date(paymentDate), amount: new Prisma.Decimal(amount) });
 const include = { preparedBy: person, checkedBy: person, lines: { orderBy: { lineNumber: 'asc' }, include: { matches: { orderBy: { paymentId: 'asc' }, select: { payment: { select: paymentSelect } } }, reimbursements: { orderBy: { eventId: 'asc' }, select: { event: { select: transferSelect } } },
-    salaries: { orderBy: { paymentId: 'asc' }, select: { amount: true, payment: { select: { id: true, paidOn: true, run: { select: { periodStart: true, periodEnd: true } } } } } }, cash: { orderBy: { eventId: 'asc' }, select: { event: { select: cashSelect } } }, otherIncomes: { orderBy: { eventId: 'asc' }, select: { event: { select: incomeSelect } } }, borrowings: { orderBy: { receiptId: 'asc' }, select: { receipt: { select: loanSelect } } },
-    latePayments: { orderBy: { createdAt: 'asc' }, select: { note: true, createdAt: true, linkedBy: person, payment: { select: paymentSelect } } } } },
+    salaries: { orderBy: { transferId: 'asc' }, select: { amount: true, transferId: true } }, cash: { orderBy: { eventId: 'asc' }, select: { event: { select: cashSelect } } }, otherIncomes: { orderBy: { eventId: 'asc' }, select: { event: { select: incomeSelect } } }, borrowings: { orderBy: { receiptId: 'asc' }, select: { receipt: { select: loanSelect } } },
+    latePayments: { orderBy: { createdAt: 'asc' }, select: { note: true, createdAt: true, linkedBy: person, payment: { select: paymentSelect } } },
+    lateItems: { orderBy: { createdAt: 'asc' }, select: { sourceId: true, sourceKind: true, facts: true, note: true, createdAt: true, linkedBy: person } } } },
   events: { orderBy: { version: 'asc' }, select: { id: true, version: true, action: true, state: true, note: true, recordedAt: true, actor: person } } } satisfies Prisma.BankReconciliationInclude;
 type Stored = Prisma.BankReconciliationGetPayload<{ include: typeof include }>;
-type Row = Omit<Stored, 'lines'> & { lines: (Omit<Stored['lines'][number], 'reimbursements' | 'salaries' | 'cash' | 'otherIncomes' | 'borrowings'>)[] };
-const merged = (row: Stored): Row => ({ ...row, lines: row.lines.map(({ reimbursements, salaries, cash, otherIncomes, borrowings, ...line }) => ({ ...line, matches: [...line.matches, ...reimbursements.map(r => ({ payment: listed(r.event) })),
-  ...salaries.map(r => ({ payment: salaryListed({ id: r.payment.id, paidOn: r.payment.paidOn, ...r.payment.run, amount: r.amount }) })), ...cash.map(r => ({ payment: cashListed(r.event) })), ...otherIncomes.map(r => ({ payment: incomeListed(r.event) })), ...borrowings.map(r => ({ payment: loanListed(r.receipt) }))] })) });
+type Linked = Stored['lines'][number]['latePayments'][number];
+type Matched = { payment: Listed & { changedSinceCheck?: boolean } };
+type Line = Omit<Stored['lines'][number], 'matches' | 'reimbursements' | 'salaries' | 'cash' | 'otherIncomes' | 'borrowings' | 'latePayments' | 'lateItems'> & { matches: Matched[]; latePayments: Linked[] };
+type Row = Omit<Stored, 'lines'> & { lines: Line[] };
+type Transfer = { paidOn: Date; periodStart: Date; periodEnd: Date };
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const conflict = (name: string, detail: string): never => { throw new ConflictException({ code: name, detail }); };
 const missing = (): never => { throw new NotFoundException({ code: 'BANK_RECONCILIATION_NOT_FOUND' }); };
@@ -86,25 +96,43 @@ export class BankReconciliationService {
     return event;
   }
   private async row(tx: Tx, auth: Auth, id: string): Promise<Row> {
-    return merged(await tx.bankReconciliation.findFirst({ where: { id, companyId: auth.companyId }, include }) ?? missing());
+    const stored: Stored = await tx.bankReconciliation.findFirst({ where: { id, companyId: auth.companyId }, include }) ?? missing();
+    const salaryIds = stored.lines.flatMap(line => line.salaries.map(s => s.transferId));
+    const transfers = new Map<string, Transfer>(salaryIds.length ? (await tx.hrPayrollPayment.findMany({ where: { companyId: auth.companyId, transferId: { in: salaryIds } }, distinct: ['transferId'],
+      select: { transferId: true, paidOn: true, run: { select: { periodStart: true, periodEnd: true } } } })).map(p => [p.transferId, { paidOn: p.paidOn, ...p.run }]) : []);
+    // A reversed salary changes its transfer's total, so a line matched to the old total no longer counts.
+    const standing = new Map(salaryIds.length ? (await this.salaries.list(tx, auth.companyId, new Date('9999-12-31'))).map(t => [t.id, t.amount]) : []);
+    const checked = stored.state === 'CHECKED' ? (await tx.bankReconciliationEvent.findFirst({ where: { reconciliationId: id, action: 'CHECK' }, select: { snapshot: true } }))?.snapshot as { matched?: Record<string, Facts> } | undefined : undefined;
+    const live = stored.lines.some(line => line.lateItems.length) ? new Set((await tx.$queryRaw<Array<{ source_id: string }>>`
+      SELECT source_id FROM bank_late_items WHERE reconciliation_id=${id}::uuid AND public.bank_source_live(source_kind,source_id)`).map(r => r.source_id)) : new Set<string>();
+    return { ...stored, lines: stored.lines.map(({ matches, reimbursements, salaries, cash, otherIncomes, borrowings, latePayments, lateItems, ...line }) => {
+      const current: Listed[] = [...matches.map(m => m.payment), ...reimbursements.map(r => listed(r.event)),
+        ...salaries.map(r => salaryListed({ id: r.transferId, ...transfers.get(r.transferId)!, amount: r.amount }, standing.get(r.transferId)?.equals(r.amount) === true)), ...cash.map(r => cashListed(r.event)), ...otherIncomes.map(r => incomeListed(r.event)), ...borrowings.map(r => loanListed(r.receipt))];
+      return { ...line, matches: current.map(payment => {
+        const then = checked?.matched?.[payment.id];
+        return { payment: then ? { ...recalled(payment.id, 'APPROVED', then), changedSinceCheck: payment.state !== 'APPROVED' } : payment };
+      }), latePayments: [...latePayments, ...lateItems.map(({ sourceId, sourceKind: _, facts: then, ...link }) => ({ ...link, payment: recalled(sourceId, live.has(sourceId) ? 'APPROVED' : 'FAILED', then as unknown as Facts) }))]
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime()) };
+    }) };
   }
-  /** Salary transfers, main-fund cash, other income and borrowed money up to the month end. */
-  private async others(tx: Tx, row: Pick<Row, 'companyId' | 'month'>) {
-    const cash = await tx.pettyCashEvent.findMany({ where: { ...cashWhere, companyId: row.companyId, request: { is: { ...cashWhere.request.is, settledOn: { lte: monthEnd(row.month) } } } }, select: { ...cashSelect, bankMatch: { select: { reconciliationId: true } } } });
-    const salaries = await this.salaries.list(tx, row.companyId, monthEnd(row.month)), matched = new Set((await tx.bankStatementSalary.findMany({ where: { companyId: row.companyId }, select: { paymentId: true } })).map(m => m.paymentId));
-    const incomes = await tx.otherIncomeEvent.findMany({ where: { ...incomeWhere, companyId: row.companyId, income: { ...incomeWhere.income, receivedOn: { lte: monthEnd(row.month) } } }, select: { ...incomeSelect, bankMatch: { select: { reconciliationId: true } } } });
-    const loans = await tx.borrowingReceipt.findMany({ where: { companyId: row.companyId, state: 'CONFIRMED', method: { not: 'CASH' }, receivedOn: { lte: monthEnd(row.month) } }, select: { ...loanSelect, bankMatch: { select: { reconciliationId: true } } } });
-    return { loans: loans.map(r => ({ item: loanListed(r), open: !r.bankMatch })), incomes: incomes.map(i => ({ item: incomeListed(i), open: !i.bankMatch })).filter(x => x.item.state === 'APPROVED'), cash: cash.map(c => ({ item: cashListed(c), open: !c.bankMatch })), salaries: salaries.map(r => ({ item: salaryListed(r), open: !matched.has(r.id) })) };
+  /** Reimbursement and salary transfers, main-fund cash, other income and borrowed money dated as asked. `open` means no statement line shows it yet. */
+  private async sources(tx: Tx, companyId: string, on: { lte?: Date; gt?: Date }): Promise<Source[]> {
+    const claimed = new Set((await tx.bankStatementClaim.findMany({ where: { companyId }, select: { sourceId: true } })).map(c => c.sourceId));
+    const source = (kind: Kind, item: Listed): Source => ({ kind, item, open: !claimed.has(item.id) });
+    const events = await tx.employeeReimbursementEvent.findMany({ where: { companyId, action: 'PAY', reimbursement: { state: { in: ['PAID', 'RECEIVED'] }, paymentMethod: 'TRANSFER', paidOn: on } },
+      select: transferSelect, orderBy: [{ recordedAt: 'desc' }, { id: 'asc' }] });
+    const salaries = (await this.salaries.list(tx, companyId, on.lte ?? new Date('9999-12-31'))).filter(r => !on.gt || r.paidOn > on.gt);
+    const cash = await tx.pettyCashEvent.findMany({ where: { ...cashWhere, companyId, request: { is: { ...cashWhere.request.is, settledOn: on } } }, select: cashSelect });
+    const incomes = await tx.otherIncomeEvent.findMany({ where: { ...incomeWhere, companyId, income: { ...incomeWhere.income, receivedOn: on } }, select: incomeSelect });
+    const loans = await tx.borrowingReceipt.findMany({ where: { companyId, state: 'CONFIRMED', method: { not: 'CASH' }, receivedOn: on }, select: loanSelect });
+    return [...events.map(e => source('REIMBURSEMENT', listed(e))), ...salaries.map(r => source('SALARY', salaryListed(r))), ...cash.map(c => source('CASH', cashListed(c))),
+      ...incomes.map(i => source('INCOME', incomeListed(i))), ...loans.map(r => source('BORROWING', loanListed(r)))].filter(s => s.item.state === 'APPROVED');
   }
   /** Everything approved up to the month end that no statement shows yet. */
   private async open(tx: Tx, row: Pick<Row, 'companyId' | 'month'>) {
     const rows = await tx.payment.findMany({ where: { companyId: row.companyId, state: 'APPROVED', currencyCode: 'THB', paymentDate: { lte: monthEnd(row.month) }, bankMatch: { is: null }, bankLatePayment: { is: null } },
       select: paymentSelect, orderBy: [{ paymentDate: 'desc' }, { id: 'asc' }], take: LIMIT + 1 });
-    const events = await tx.employeeReimbursementEvent.findMany({ where: { companyId: row.companyId, action: 'PAY', bankMatch: { is: null }, reimbursement: { state: { in: ['PAID', 'RECEIVED'] }, paymentMethod: 'TRANSFER', paidOn: { lte: monthEnd(row.month) } } },
-      select: transferSelect, orderBy: [{ recordedAt: 'desc' }, { id: 'asc' }], take: LIMIT + 1 });
-    rows.push(...events.map(listed).filter(item => item.state === 'APPROVED'));
-    const { cash, salaries, incomes, loans } = await this.others(tx, row);
-    rows.push(...[...salaries, ...cash, ...incomes, ...loans].filter(x => x.open).map(x => x.item));
+    rows.push(...(await this.sources(tx, row.companyId, { lte: monthEnd(row.month) })).filter(s => s.open).map(s => s.item));
     return rows.length > LIMIT ? conflict('BANK_RECONCILIATION_TOO_MANY', 'More than 2,000 payments are waiting to be matched.') : rows;
   }
   // The only payment and the only line with this amount and direction. A person still accepts it.
@@ -124,11 +152,15 @@ export class BankReconciliationService {
       party: payment.supplier?.supplierName ?? payment.customer?.customerName ?? payment.subcontractor?.subcontractorName ?? null };
   }
 
-  /** Payments dated after a checked month that may explain money already on its statement. */
-  private async late(tx: Tx, row: Pick<Row, 'companyId' | 'month' | 'lines'>, id?: string) {
+  /** Money dated after a checked month that may explain money already on its statement. */
+  private async late(tx: Tx, row: Pick<Row, 'companyId' | 'month' | 'lines'>, id?: string): Promise<Array<Listed & { kind?: Kind }>> {
     const lines = row.lines.filter(line => line.explanation);
-    return lines.length ? tx.payment.findMany({ where: { ...(id ? { id } : {}), companyId: row.companyId, state: 'APPROVED', currencyCode: 'THB', paymentDate: { gt: monthEnd(row.month) }, bankMatch: { is: null }, bankLatePayment: { is: null },
-      OR: lines.map(line => ({ paymentDirection: line.direction, amount: { lte: this.unexplained(line) } })) }, select: paymentSelect, orderBy: [{ paymentDate: 'asc' }, { id: 'asc' }], take: 500 }) : [];
+    if (!lines.length) return [];
+    const payments = await tx.payment.findMany({ where: { ...(id ? { id } : {}), companyId: row.companyId, state: 'APPROVED', currencyCode: 'THB', paymentDate: { gt: monthEnd(row.month) }, bankMatch: { is: null }, bankLatePayment: { is: null },
+      OR: lines.map(line => ({ paymentDirection: line.direction, amount: { lte: this.unexplained(line) } })) }, select: paymentSelect, orderBy: [{ paymentDate: 'asc' }, { id: 'asc' }], take: 500 });
+    const others = (await this.sources(tx, row.companyId, { gt: monthEnd(row.month) })).filter(s => s.open && (!id || s.item.id === id) &&
+      lines.some(line => line.direction === s.item.paymentDirection && s.item.amount.lte(this.unexplained(line))));
+    return [...payments, ...others.map(s => ({ ...s.item, kind: s.kind }))].sort((a, b) => a.paymentDate.getTime() - b.paymentDate.getTime() || a.id.localeCompare(b.id)).slice(0, 500);
   }
   private unexplained(line: Row['lines'][number]) {
     return line.latePayments.reduce((left, item) => item.payment.state === 'APPROVED' ? left.minus(item.payment.amount) : left, line.amount);
@@ -142,7 +174,11 @@ export class BankReconciliationService {
       if (row.state !== 'CHECKED' || !line?.explanation) return conflict('BANK_LATE_PAYMENT_INVALID', 'Choose an explained line of a checked month. In an open month, match the payment directly.');
       const [payment] = await this.late(tx, row, input.paymentId);
       if (!payment || payment.paymentDirection !== line.direction || payment.amount.gt(this.unexplained(line))) return conflict('BANK_LATE_PAYMENT_INVALID', 'Choose an approved, unmatched payment dated after this month, in the same direction and not larger than this line.');
-      await tx.bankLatePayment.create({ data: { ...input, companyId: auth.companyId, reconciliationId: id, linkedByUserId: auth.userId } });
+      const filed = { companyId: auth.companyId, reconciliationId: id, lineNumber: input.lineNumber, note: input.note, linkedByUserId: auth.userId };
+      if (payment.kind) {
+        const { kind, ...item } = payment;
+        await tx.bankLateItem.create({ data: { ...filed, sourceId: item.id, sourceKind: kind, amount: item.amount, facts: facts(item) } });
+      } else await tx.bankLatePayment.create({ data: { ...filed, paymentId: payment.id } });
       await this.audit.record({ ...context, auth, entityType: 'BANK_RECONCILIATION', entityId: id, action: 'LINK_LATE_PAYMENT', newValues: { month: day(row.month).slice(0, 7), lineNumber: line.lineNumber, paymentNumber: payment.paymentNumber, note: input.note } }, tx);
       return this.view(tx, auth, id);
     });
@@ -191,6 +227,7 @@ export class BankReconciliationService {
       if (action === 'CANCEL') await this.replace(tx, auth, current, []);
       if (action === 'SUBMIT') {
         await this.ready(tx, current);
+        await this.salariesAgree(tx, current);
         data.preparedByUserId = auth.userId;
         snapshot = { ...this.snapshot(current, current.lines.map(line => ({ ...line, paymentIds: line.matches.map(m => m.payment.id) }))), outstanding: (await this.open(tx, current)).map(p => this.brief(p)) };
       }
@@ -199,6 +236,8 @@ export class BankReconciliationService {
       }
       if (action === 'CHECK') {
         this.resolved(current);
+        await this.salariesAgree(tx, current);
+        snapshot = { matched: Object.fromEntries(current.lines.flatMap(line => line.matches.map(m => [m.payment.id, facts(m.payment)]))) };
         Object.assign(data, { checkedByUserId: auth.userId, checkedAt: new Date() });
       }
       const next = await tx.bankReconciliation.update({ where: { id }, data, include });
@@ -210,12 +249,12 @@ export class BankReconciliationService {
   private async replace(tx: Tx, auth: Auth, row: Row, lines: readonly BankLine[]) {
     const ids = lines.flatMap(line => line.paymentIds), found = new Map((await tx.payment.findMany({ where: { id: { in: ids }, companyId: auth.companyId, state: 'APPROVED', currencyCode: 'THB',
       paymentDate: { lte: monthEnd(row.month) } }, select: { id: true, projectId: true, paymentDirection: true } })).map(p => [p.id, p]));
-    const transfers = new Set((await tx.employeeReimbursementEvent.findMany({ where: { id: { in: ids.filter(id => !found.has(id)) }, companyId: auth.companyId, action: 'PAY', reimbursement: { paidOn: { lte: monthEnd(row.month) } } }, select: transferSelect })).map(listed).filter(item => item.state === 'APPROVED').map(item => item.id));
-    const rest = new Set(ids.filter(id => !found.has(id) && !transfers.has(id))), extra = rest.size ? await this.others(tx, row) : { cash: [], salaries: [], incomes: [], loans: [] };
-    const cash = new Map(extra.cash.filter(x => rest.has(x.item.id)).map(x => [x.item.id, x.item])), salaries = new Map(extra.salaries.filter(x => rest.has(x.item.id)).map(x => [x.item.id, x.item])), incomes = new Map(extra.incomes.filter(x => rest.has(x.item.id)).map(x => [x.item.id, x.item])), loans = new Map(extra.loans.filter(x => rest.has(x.item.id)).map(x => [x.item.id, x.item]));
-    if (lines.some(line => line.paymentIds.some(id => (transfers.has(id) ? 'OUTBOUND' : (found.get(id) ?? cash.get(id) ?? salaries.get(id) ?? incomes.get(id) ?? loans.get(id))?.paymentDirection) !== line.direction))) {
+    const rest = new Set(ids.filter(id => !found.has(id)));
+    const extra = new Map((rest.size ? await this.sources(tx, auth.companyId, { lte: monthEnd(row.month) }) : []).filter(s => rest.has(s.item.id)).map(s => [s.item.id, s]));
+    if (lines.some(line => line.paymentIds.some(id => (found.get(id) ?? extra.get(id)?.item)?.paymentDirection !== line.direction))) {
       invalid('paymentIds', 'Match only approved payments of this company, in the same direction, dated on or before the month end.');
     }
+    const of = (kind: Kind) => lines.flatMap((line, i) => line.paymentIds.filter(id => extra.get(id)?.kind === kind).map(id => ({ lineNumber: i + 1, id, amount: extra.get(id)!.item.amount })));
     await tx.bankStatementReimbursement.deleteMany({ where: { reconciliationId: row.id } });
     await tx.bankStatementSalary.deleteMany({ where: { reconciliationId: row.id } });
     await tx.bankStatementIncome.deleteMany({ where: { reconciliationId: row.id } });
@@ -226,16 +265,23 @@ export class BankReconciliationService {
     const own = { companyId: auth.companyId, reconciliationId: row.id };
     await tx.bankStatementLine.createMany({ data: lines.map(({ paymentIds: _, ...line }, i) => ({ ...own, ...line, lineNumber: i + 1 })) });
     await tx.bankStatementMatch.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => found.has(id)).map(paymentId => ({ ...own, lineNumber: i + 1, paymentId, projectId: found.get(paymentId)!.projectId }))) });
-    await tx.bankStatementReimbursement.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => transfers.has(id)).map(eventId => ({ ...own, lineNumber: i + 1, eventId }))) });
-    await tx.bankStatementIncome.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => incomes.has(id)).map(eventId => ({ ...own, lineNumber: i + 1, eventId }))) });
-    await tx.bankStatementBorrowing.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => loans.has(id)).map(receiptId => ({ ...own, lineNumber: i + 1, receiptId }))) });
-    await tx.bankStatementCash.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => cash.has(id)).map(eventId => ({ ...own, lineNumber: i + 1, eventId }))) });
-    await tx.bankStatementSalary.createMany({ data: lines.flatMap((line, i) => line.paymentIds.filter(id => salaries.has(id)).map(paymentId => ({ ...own, lineNumber: i + 1, paymentId, amount: salaries.get(paymentId)!.amount }))) });
+    await tx.bankStatementReimbursement.createMany({ data: of('REIMBURSEMENT').map(({ lineNumber, id }) => ({ ...own, lineNumber, eventId: id })) });
+    await tx.bankStatementIncome.createMany({ data: of('INCOME').map(({ lineNumber, id }) => ({ ...own, lineNumber, eventId: id })) });
+    await tx.bankStatementBorrowing.createMany({ data: of('BORROWING').map(({ lineNumber, id }) => ({ ...own, lineNumber, receiptId: id })) });
+    await tx.bankStatementCash.createMany({ data: of('CASH').map(({ lineNumber, id }) => ({ ...own, lineNumber, eventId: id })) });
+    await tx.bankStatementSalary.createMany({ data: of('SALARY').map(({ lineNumber, id, amount }) => ({ ...own, lineNumber, transferId: id, amount })) });
   }
   private resolved(row: Row) {
     const { difference, unresolvedLines } = bankProblems(row);
     if (!difference.isZero()) conflict('BANK_RECONCILIATION_UNBALANCED', 'The statement does not add up. Difference: THB ' + difference.toFixed(2) + '.');
     if (unresolvedLines.length) conflict('BANK_RECONCILIATION_UNRESOLVED', 'Match or explain these lines first: ' + unresolvedLines.slice(0, 20).join(', ') + '.');
+  }
+  // The database cannot read encrypted pay, so each salary amount is compared with its transfer again before anyone relies on it.
+  private async salariesAgree(tx: Tx, row: Row) {
+    const stored = await tx.bankStatementSalary.findMany({ where: { reconciliationId: row.id } });
+    if (!stored.length) return;
+    const totals = new Map((await this.salaries.list(tx, row.companyId, monthEnd(row.month))).map(t => [t.id, t.amount]));
+    if (stored.some(m => !totals.get(m.transferId)?.equals(m.amount))) conflict('BANK_RECONCILIATION_UNRESOLVED', 'A salary amount does not match its transfer. Save the statement again.');
   }
   private async ready(tx: Tx, row: Row) {
     if (day(monthEnd(row.month)) >= chequeToday()) conflict('BANK_RECONCILIATION_MONTH_OPEN', 'This month has not ended yet.');

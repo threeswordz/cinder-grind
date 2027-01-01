@@ -27,13 +27,17 @@ test('Store cover rules use the Thai date and refuse wider authority', () => {
     'inventory.receipt.reverse', 'inventory.transfer.approve',
     // Nothing outside the six Store duties, whatever its action is called.
     'projects.project.edit', 'projects.project.create', 'site.daily_report.create', 'finance.ap.view', 'budget.cost.full_view',
-    'procurement.po.create', 'procurement.pr.approve', 'inventory.material_plan.create', 'hr.identity.view', 'some.future.permission']) {
+    'procurement.po.create', 'procurement.pr.approve', 'hr.identity.view', 'some.future.permission',
+    // Planning stops at submission (D16), and arranging cover is never part of covering (D15).
+    'inventory.material_plan.revise', 'inventory.material_plan.approve', 'inventory.material_plan.overage.review', 'inventory.material_plan.overage.approve',
+    'inventory.material_plan.prototype.enable', 'projects.team.store_cover']) {
     assert.equal(storeCoverIneligibility({ ...person, permissions: [...person.permissions, code] }), 'HAS_WIDER_AUTHORITY', code);
   }
   for (const code of ['SITE-CLERK', 'PROJECT_ENGINEER', 'PROJECT_MANAGER', 'SYS_ADMIN']) {
     assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['STOREKEEPER', code] }), 'HAS_WIDER_AUTHORITY', code);
   }
   assert.equal(storeCoverIneligibility({ ...person, roleCodes: ['PROTO_STORE_SITE', 'STOREKEEPER'] }), null);
+  assert.equal(storeCoverIneligibility({ ...person, permissions: ['inventory.material_plan.create', 'inventory.material_plan.submit'] }), null);
   // SS16 left these without any effect of their own; Store roles still hold them.
   for (const code of ['inventory.issue.reverse', 'inventory.return.reverse', 'inventory.transfer.reverse']) {
     assert.equal(storeCoverIneligibility({ ...person, permissions: [code] }), null, code);
@@ -107,7 +111,7 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
     const own = await makeCompany();
     const [home, site, other] = [await own.project('HOME'), await own.project('SITE'), await own.project('OTHER')];
     const storeRole = await own.role('STOREKEEPER', ['projects.project.view', 'projects.team.view', 'inventory.stock_count.view']);
-    const managerRole = await own.role('PROJECT_MANAGER', ['projects.project.view', 'projects.team.view']);
+    const managerRole = await own.role('PROJECT_MANAGER', ['projects.project.view', 'projects.team.view', 'projects.team.store_cover']);
     const approverRole = await own.role('EXTRA-APPROVER', ['inventory.issue.approve']);
     const adminRole = await own.role('TEAM-ADMIN', ['projects.project.view', 'projects.team.view', 'projects.team.manage', 'projects.access_all']);
     const manager = await own.person('Manager', [managerRole.id], [home.id, site.id]);
@@ -145,6 +149,28 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       await expect(404, foreignStore, '/projects/' + site.id);
       assert.equal(await covers(), 0);
     });
+    // Owner decision D15: seeing the Team never arranges cover by itself.
+    const actionRight = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'projects.team.store_cover' } });
+    const managerRight = { roleId: managerRole.id, permissionId: actionRight.id };
+    const withoutRight = async (work: () => Promise<void>) => {
+      await db.rolePermission.delete({ where: { roleId_permissionId: managerRight } });
+      try { await work(); } finally { await db.rolePermission.create({ data: managerRight }); }
+    };
+    await t.test('the Project Manager needs the separate cover permission, and the permission alone is not enough', async () => {
+      const body = { employeeId: store.employee.id };
+      await withoutRight(async () => {
+        assert.equal((await expect(200, manager, root)).data.canManage, false);
+        await expect(403, manager, root + '/candidates');
+        await expect(403, manager, root, body);
+      });
+      const holderRole = await own.role('COVER-HOLDER', ['projects.project.view', 'projects.team.view', 'projects.team.store_cover']);
+      const holder = await own.person('Holder', [holderRole.id], [site.id]);
+      assert.equal((await expect(200, holder, root)).data.canManage, false);
+      await expect(403, holder, root + '/candidates');
+      await expect(403, holder, root, body);
+      assert.equal(await covers(), 0);
+      // The holder is not a Storekeeper, so the candidate list below is unchanged.
+    });
     await t.test('only an eligible Storekeeper from another site is accepted', async () => {
       const list = (await expect(200, manager, root + '/candidates')).data as { id: string; reason: string | null }[];
       const reason = (id: string) => list.find((row) => row.id === id)?.reason;
@@ -173,7 +199,10 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
     });
     await t.test('cover opens that site only and the last day itself is still covered', async () => {
       await seesSite(store, 403);
-      coverId = (await expect(201, manager, root, { employeeId: store.employee.id, endDate: text(today), note: 'Annual leave' })).data.id;
+      // Assigns that arrive together end as one cover; the others are told to reload, never a server error.
+      const rivals = await Promise.all([0, 1, 2].map(() => call(manager, root, { employeeId: store.employee.id, endDate: text(today), note: 'Annual leave' })));
+      assert.deepEqual(rivals.map((row) => row.status).sort(), [201, 409, 409], JSON.stringify(rivals.map((row) => row.body)));
+      coverId = rivals.find((row) => row.status === 201)!.body.data.id;
       await seesSite(store, 200);
       await expect(200, store, '/projects/' + home.id);
       await expect(403, store, '/projects/' + other.id);
@@ -183,6 +212,11 @@ test('SS18 Store cover gives one site only, ends on time and keeps its history',
       assert.equal(view.canManage, true);
       assert.deepEqual(view.active.map((row: { id: string; endDate: string }) => [row.id, row.endDate]), [[coverId, text(today)]]);
       assert.equal((await expect(200, store, root)).data.canManage, false);
+      // Ending is the same action. Taking the manager's right away does not end a running cover.
+      await withoutRight(async () => {
+        await expect(403, manager, root + '/' + coverId + '/end', await end());
+        await seesSite(store, 200);
+      });
     });
     await t.test('the normal Team form cannot create, extend or rename a cover, but can end it', async () => {
       const team = '/projects/' + site.id + '/members';

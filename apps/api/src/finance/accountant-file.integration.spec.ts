@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { inflateRawSync } from 'node:zlib';
 
 import { NestFactory } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
@@ -49,7 +50,7 @@ test('ACC01.2 the accountant gets one complete, unchanged file per month', async
     const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', sales + 'view', sales + 'edit', sales + 'create', sales + 'submit', 'finance.bank_reconciliation.view', 'documents.document.view', 'projects.access_all'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', bills + 'view', bills + 'approve', sales + 'view', sales + 'approve', 'finance.bank_reconciliation.view', 'documents.document.view'], a.id);
     const outsider = await actor('OUTSIDER', [pay + 'view', pay + 'submit', bills + 'view', bills + 'edit'], b.id), nobody = await actor('NOBODY', ['finance.ap.view'], a.id);
-    const cashbox = 'finance.petty_cash.', chief = await actor('CHIEF', [pay + 'view', bills + 'view', sales + 'view', cashbox + 'view', cashbox + 'request', cashbox + 'approve', cashbox + 'view_central', 'finance.reimbursement.view', 'finance.other_income.view', 'finance.borrowing.view', 'finance.bank_reconciliation.view', 'finance.bank_reconciliation.prepare', 'documents.document.view', 'projects.access_all'], a.id);
+    const cashbox = 'finance.petty_cash.', chief = await actor('CHIEF', [pay + 'view', bills + 'view', sales + 'view', cashbox + 'view', cashbox + 'request', cashbox + 'approve', cashbox + 'view_central', 'finance.reimbursement.view', 'finance.reimbursement.approve', 'finance.other_income.view', 'finance.borrowing.view', 'finance.bank_reconciliation.view', 'finance.bank_reconciliation.prepare', 'documents.document.view', 'projects.access_all'], a.id);
     type Actor = typeof porn;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201, headers = {}) => {
       const response = await fetch(base + '/finance/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json',
@@ -127,6 +128,42 @@ test('ACC01.2 the accountant gets one complete, unchanged file per month', async
     await act(await ask('LIMIT', '500.00'), 'approve'); await act(await act(await ask('TOP_UP', '500.00'), 'approve'), 'receive', { date: today });
     await act(await act(await ask('EXPENSE', '20.00', { projectId: a.id }), 'approve'), 'pay', { date: today, amount: '20.00', recipientName: 'Shop', receiptMissingReason: 'Lost', evidence: [{ kind: 'SIGNED_VOUCHER', documentId: await file([], 'voucher') }, { kind: 'EXPENSE_CERTIFICATE', documentId: await file([], 'certificate') }] });
     assert.deepEqual(of(await open(today.slice(0, 7), chief), 'petty-cash').map(row => [row[0], row[1], row[4], row[6], row[7], row[8]]), [[today, 'MAIN', 'TOP_UP', null, null, '500.00'], [today, 'MAIN', 'EXPENSE', 'Shop', 'Lost', '-20.00']]);
+    // F7-01: viewing reimbursements alone shows a person only their own claims, here as on the reimbursement screen.
+    const inside = (book: Buffer) => { let at = 0, all = ''; while (book.readUInt32LE(at) === 0x04034b50) { const size = book.readUInt32LE(at + 18), from = at + 30 + book.readUInt16LE(at + 26), data = book.subarray(from, from + size); all += (book.readUInt16LE(at + 8) === 8 ? inflateRawSync(data) : data).toString('utf8'); at = from + size; } return all; };
+    const rights = [pay + 'view', bills + 'view', sales + 'view', 'finance.bank_reconciliation.view', 'documents.document.view', 'projects.access_all'];
+    const reader = await actor('READER', [...rights, 'finance.reimbursement.view'], a.id);
+    assert.deepEqual(await call('projects/' + a.id + '/reimbursements', reader), []);
+    const own = await open('2026-01', reader), ownBook = await download('workbook?month=2026-01&digest=' + own.digest, reader);
+    assert.deepEqual([own.omitted.includes('reimbursements'), own.sheets.some((row: any) => row.key === 'reimbursements'), ownBook.status], [true, false, 200]);
+    for (const text of [JSON.stringify(own), inside(ownBook.bytes)]) assert.ok(!text.includes('Nails'));
+    for (const right of ['review', 'pay']) { const handler = await actor('HANDLER_' + right, [...rights, 'finance.reimbursement.view', 'finance.reimbursement.' + right], a.id); assert.equal(of(await open('2026-01', handler), 'reimbursements').length, 1, right); }
+
+    // F7-06: every list left out is named in the workbook.
+    const short = await open('2026-01'), words = inside((await download('workbook?month=2026-01&digest=' + short.digest)).bytes);
+    assert.deepEqual(short.omitted, ['petty-cash', 'reimbursements', 'other-income', 'borrowing']);
+    assert.ok(!words.includes('undefined'));
+    for (const name of ['petty cash', 'reimbursements', 'other income', 'company borrowing']) assert.ok(words.includes(name), name);
+
+    // F7-02: a tax record reported in a later month brings the paper it was recorded from.
+    const late = await bill('1070.00'), original = await file([['SUPPLIER_INVOICE', late]], 'late original');
+    const tax = { applies: true, documentNumber: 'LATE-IV', documentDate: '2026-01-02', reportMonth: '2026-05', base: '1000.00', tax: '70.00', untaxed: '0', evidence: [{ kind: 'TAX_INVOICE', documentId: original }] };
+    await call('tax-records/input-vat/' + late + '/record', porn, { requestKey: randomUUID(), expectedVersion: 0, ...tax });
+    const has = async (month: string, content: string) => { const view = await open(month); if (!view.papers.count) return false; const zip = await download('papers?month=' + month + '&part=1&digest=' + view.digest); assert.equal(zip.status, 200); return zip.bytes.toString('latin1').includes(content); };
+    const may = await open('2026-05');
+    assert.deepEqual([of(may, 'input-vat').map(row => row[1]), may.papers.count, gap(may, 'tax-paper'), await has('2026-05', 'late original')], [['LATE-IV'], 1, 0, true]);
+    await call('tax-records/input-vat/' + late + '/correct', porn, { requestKey: randomUUID(), expectedVersion: 1, note: 'Later month', ...tax, reportMonth: '2026-06' });
+    assert.deepEqual([(await open('2026-05')).papers.count, (await download('papers?month=2026-05&part=1&digest=' + may.digest)).status, await has('2026-06', 'late original')], [0, 409, true]);
+    const certificate = await file([['PAYMENT', january]], 'late certificate');
+    await call('tax-records/wht-paid/' + january + '/record', porn, { requestKey: randomUUID(), expectedVersion: 0, applies: true, documentNumber: 'WT-9', documentDate: '2026-01-20', reportMonth: '2026-06', form: 'PND53', lines: [{ incomeType: 'Services', base: '500.00', tax: '15.00' }], evidence: [{ kind: 'SIGNED_CERTIFICATE', documentId: certificate }] });
+    const june = await open('2026-06');
+    assert.deepEqual([june.papers.count, gap(june, 'tax-paper'), await has('2026-06', 'late certificate')], [2, 0, true]);
+    await db.document.update({ where: { id: certificate }, data: { isActive: false } });
+    const gone = await open('2026-06'); assert.deepEqual([gone.papers.count, gap(gone, 'tax-paper'), (await download('workbook?month=2026-06&digest=' + june.digest)).status], [1, 1, 409]);
+    await db.document.update({ where: { id: certificate }, data: { isActive: true, checksum: '0'.repeat(64) } });
+    assert.equal(gap(await open('2026-06'), 'tax-paper'), 1);
+    const boq = await db.boq.create({ data: { companyId: company.id, projectId: a.id } });
+    await db.documentLink.create({ data: { documentId: original, entityType: 'BOQ', entityId: boq.id, linkedByUserId: porn.user.id } });
+    const closed = await open('2026-06'); assert.deepEqual([closed.papers.count, gap(closed, 'hidden-paper'), JSON.stringify(closed).includes(original)], [0, 1, false]);
     console.log('ACCOUNTANT_FILE_NATIVE_PASS');
   } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
 });

@@ -9,9 +9,11 @@ import { DocumentStorage } from '../documents/document-storage';
 import { DocumentsService } from '../documents/documents.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { accountantWorkbook, paperName, paperParts, zipFile, type AccountantColumn, type AccountantSheet } from './accountant-workbook';
+import { currentPapers, type KeptPaper } from './finance-evidence-access';
 import { person, stepConflict as conflict, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx } from './finance-step';
 import { chequeToday } from './payment-cheque-contract';
 import { ReceiptEvidenceService } from './receipt-evidence.service';
+import { seesColleagueClaims } from './reimbursement.service';
 import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { taxKinds, type TaxKind } from './tax-record-contract';
 import { TaxRecordService } from './tax-record.service';
@@ -19,6 +21,10 @@ import { TaxRecordService } from './tax-record.service';
 type Auth = AuthenticatedUserContext;
 type Paper = { documentId: string; name: string; sources: string[]; size: number; checksum: string | null; storageKey: string };
 type Gap = { key: string; count: number };
+type Source = { type: string; folder: string; id: string; projectId: string; number: string };
+/** A paper that a tax record of this month was made from, whatever month its invoice or payment is in. */
+type TaxPaper = KeptPaper & { projectId: string; number: string };
+type Omitted = 'petty-cash' | 'reimbursements' | 'other-income' | 'borrowing';
 /** The file covers the whole Company, so a person limited to some projects cannot make it. */
 export const ACCOUNTANT_FILE_RIGHTS = ['finance.supplier_invoice.view', 'finance.client_invoice.view', 'finance.payment.view', 'finance.bank_reconciliation.view', 'documents.document.view', 'projects.access_all'] as const;
 const ENTITY = 'ACCOUNTANT_FILE', ROWS = 20_000, PART_BYTES = 50 * 1024 * 1024, PART_FILES = 500;
@@ -82,7 +88,7 @@ export class AccountantFileService {
 
   private async build(tx: Tx, auth: Auth, month: string) {
     const companyId = auth.companyId, start = new Date(month + '-01T00:00:00.000Z'), next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)), inMonth = { gte: start, lt: next }, end = day(new Date(next.getTime() - 86_400_000));
-    const has = (code: string) => auth.permissions.includes(code), cashSeen = has('finance.petty_cash.view') && (has('finance.petty_cash.view_central') || has('finance.petty_cash.approve')), claimsSeen = has('finance.reimbursement.view'), incomeSeen = has('finance.other_income.view'), loansSeen = has('finance.borrowing.view');
+    const has = (code: string) => auth.permissions.includes(code), cashSeen = has('finance.petty_cash.view') && (has('finance.petty_cash.view_central') || has('finance.petty_cash.approve')), claimsSeen = has('finance.reimbursement.view') && seesColleagueClaims(auth), incomeSeen = has('finance.other_income.view'), loansSeen = has('finance.borrowing.view');
     // Settled means paid by an approved payment dated by the end of the month.
     const settled = { where: { payment: { ...approvedInvoicePaymentWhere.payment, paymentDate: { lt: next } } }, select: { allocatedAmount: true } }, invoiceOrder = [{ invoiceDate: 'asc' as const }, { id: 'asc' as const }];
     const company = await tx.company.findUniqueOrThrow({ where: { id: companyId }, select: { companyName: true, baseCurrencyCode: true } });
@@ -115,13 +121,15 @@ export class AccountantFileService {
       { key: 'payables', th: 'เจ้าหนี้คงเหลือ', en: 'Payables', columns: balanceColumns, rows: open(bills, row => sum(row.paymentAllocations, item => item.allocatedAmount)).map(({ row, done, left }) => [day(row.invoiceDate), row.dueDate && day(row.dueDate), row.supplierInvoiceNumber, row.supplier.supplierName, row.project.projectCode, row.totalAmount.toFixed(2), done.toFixed(2), left.toFixed(2)]) },
       { key: 'receivables', th: 'ลูกหนี้คงเหลือ', en: 'Receivables', columns: balanceColumns, rows: open(sales, row => sum(row.receiptAllocations, item => item.allocatedAmount)).map(({ row, done, left }) => [day(row.invoiceDate), row.dueDate && day(row.dueDate), row.clientInvoiceNumber, row.customer.customerName, row.project.projectCode, row.totalAmount.toFixed(2), done.toFixed(2), left.toFixed(2)]) },
     ];
-    const taxNames: Record<TaxKind, [string, string]> = { 'input-vat': ['ภาษีซื้อ', 'Purchase VAT'], 'output-vat': ['ภาษีขาย', 'Sales VAT'], 'wht-paid': ['หัก ณ ที่จ่าย', 'Tax withheld'], 'wht-received': ['ถูกหักภาษี', 'Tax withheld from us'] }, gaps: Gap[] = [], kinds = Object.keys(taxKinds) as TaxKind[];
+    const taxNames: Record<TaxKind, [string, string]> = { 'input-vat': ['ภาษีซื้อ', 'Purchase VAT'], 'output-vat': ['ภาษีขาย', 'Sales VAT'], 'wht-paid': ['หัก ณ ที่จ่าย', 'Tax withheld'], 'wht-received': ['ถูกหักภาษี', 'Tax withheld from us'] }, gaps: Gap[] = [], kinds = Object.keys(taxKinds) as TaxKind[], taxPapers: TaxPaper[] = [];
     for (const section of await this.tax.sections(tx, auth, kinds, month)) {
       const vat = taxKinds[section.kind].vat, [th, en] = taxNames[section.kind];
       // One line per kind of income, as the withholding return needs it.
       sheets.push({ key: section.kind, th, en, columns: [date('วันที่เอกสาร', 'Document date'), text('เลขที่เอกสาร', 'Document number'), text('คู่ค้า', 'Name'), taxId, text('ที่อยู่', 'Address'), ...(vat ? [] : [text('แบบ', 'Return'), text('ประเภทเงินได้', 'Kind of income')]), text('รายการในระบบ', 'ERP record'), project, money('มูลค่าก่อนภาษี', 'Amount before tax'), money('ภาษี', 'Tax'), ...(vat ? [money('ไม่มีภาษี', 'Amount without VAT')] : [])],
         rows: section.rows.filter(row => !row.cancelled).flatMap(row => { const first = [row.details.documentDate, row.details.documentNumber, row.party, row.partyTaxId, row.partyAddress], source = [row.number, row.projectCode];
           return vat ? [[...first, ...source, row.details.base, row.details.tax, row.details.untaxed]] : row.details.lines.map(line => [...first, row.details.form, line.incomeType, ...source, line.base, line.tax]); }) });
+      const used = section.rows.filter(row => !row.cancelled), chosen = await this.tax.chosenPapers(tx, companyId, section.kind, used.map(row => row.id));
+      taxPapers.push(...chosen.map(({ sourceId, documentId, checksum }) => { const row = used.find(item => item.id === sourceId)!; return { documentId, checksum, entityType: taxKinds[section.kind].attachedTo, entityId: sourceId, projectId: row.projectId, number: row.number }; }));
       gaps.push({ key: 'undecided-' + section.kind, count: section.missingCount }, { key: 'repeated-' + section.kind, count: section.rows.filter(row => row.repeated && !row.cancelled).length });
     }
     sheets.push({ key: 'bank', th: 'ธนาคาร', en: 'Bank statements', columns: [text('ธนาคาร', 'Bank'), text('เลขที่บัญชี', 'Account'), text('สถานะ', 'Status'), date('วันที่', 'Date'), money('เข้า', 'In'), money('ออก', 'Out'), text('อ้างอิง', 'Reference'), text('รายละเอียด', 'Description'), text('จับคู่กับ', 'Matched to')],
@@ -140,17 +148,23 @@ export class AccountantFileService {
 
     const waiting = { companyId, state: { in: ['DRAFT', 'SUBMITTED'] } }, sources = [...newBills.map(row => ({ type: 'SUPPLIER_INVOICE', folder: '1-purchases', id: row.id, projectId: row.projectId, number: row.supplierInvoiceNumber })), ...newSales.map(row => ({ type: 'CLIENT_INVOICE', folder: '2-sales', id: row.id, projectId: row.projectId, number: row.clientInvoiceNumber })),
       ...paid.map(row => ({ type: 'PAYMENT', folder: '3-payments', id: row.id, projectId: row.projectId, number: row.paymentNumber })), ...received.map(row => ({ type: 'PAYMENT', folder: '4-receipts', id: row.id, projectId: row.projectId, number: row.paymentNumber }))];
-    const { papers, bare, hidden } = await this.collect(tx, auth, sources);
+    const current = await currentPapers(tx, companyId, taxPapers);
+    const { papers, bare, hidden } = await this.collect(tx, auth, sources, taxPapers.filter(current));
     gaps.unshift({ key: 'waiting-purchases', count: await tx.supplierInvoice.count({ where: { ...waiting, invoiceDate: inMonth } }) }, { key: 'waiting-sales', count: await tx.clientInvoice.count({ where: { ...waiting, invoiceDate: inMonth } }) }, { key: 'waiting-payments', count: await tx.payment.count({ where: { ...waiting, paymentDate: inMonth } }) });
-    gaps.push({ key: 'receipt-evidence', count: (await this.receipts.incomplete(tx, companyId, { paymentDate: inMonth })).length }, { key: 'other-income-certificate', count: uncertified }, { key: 'bank-missing', count: banks.length ? 0 : 1 }, { key: 'bank-unchecked', count: banks.filter(bank => bank.state !== 'CHECKED').length }, { key: 'no-paper', count: bare }, { key: 'hidden-paper', count: hidden });
-    const omitted = [...(cashSeen ? [] : ['petty-cash']), ...(claimsSeen ? [] : ['reimbursements']), ...(incomeSeen ? [] : ['other-income']), ...(loansSeen ? [] : ['borrowing'])], known = gaps.filter(gap => gap.count > 0);
+    gaps.push({ key: 'receipt-evidence', count: (await this.receipts.incomplete(tx, companyId, { paymentDate: inMonth })).length }, { key: 'other-income-certificate', count: uncertified }, { key: 'bank-missing', count: banks.length ? 0 : 1 }, { key: 'bank-unchecked', count: banks.filter(bank => bank.state !== 'CHECKED').length }, { key: 'no-paper', count: bare }, { key: 'hidden-paper', count: hidden }, { key: 'tax-paper', count: new Set(taxPapers.filter(paper => !current(paper)).map(paper => paper.entityId)).size });
+    const omitted: Omitted[] = ([['petty-cash', cashSeen], ['reimbursements', claimsSeen], ['other-income', incomeSeen], ['borrowing', loansSeen]] as const).flatMap(([key, seen]) => seen ? [] : [key]), known = gaps.filter(gap => gap.count > 0);
     return { company: company.companyName, currency: company.baseCurrencyCode, end, sheets, gaps: known, omitted, papers, parts: paperParts(papers, PART_BYTES, PART_FILES), digest: stepDigest([month, company, sheets, known, omitted, papers.map(paper => [paper.name, paper.documentId, paper.checksum, paper.size])]) };
   }
 
   /** Only papers attached to these records, and only those this person may open. A shared paper is sent once. */
-  private async collect(tx: Tx, auth: Auth, sources: ReadonlyArray<{ type: string; folder: string; id: string; projectId: string; number: string }>) {
-    const links = sources.length ? await tx.documentLink.findMany({ where: { entityType: { in: ['SUPPLIER_INVOICE', 'CLIENT_INVOICE', 'PAYMENT'] }, entityId: { in: sources.map(row => row.id) }, document: { companyId: auth.companyId, isActive: true } }, orderBy: [{ linkedAt: 'asc' }, { id: 'asc' }],
+  private async collect(tx: Tx, auth: Auth, month: readonly Source[], taxPapers: readonly TaxPaper[]) {
+    // A tax record can report a paper from another month's invoice or payment. Only the chosen paper comes with it.
+    const listed = new Set(month.map(row => row.type + row.id)), extra = taxPapers.filter(paper => !listed.has(paper.entityType + paper.entityId));
+    const sources: Source[] = [...month, ...new Map(extra.map(paper => [paper.entityType + paper.entityId, { type: paper.entityType, folder: '5-tax', id: paper.entityId, projectId: paper.projectId, number: paper.number }])).values()];
+    const wanted = new Set(extra.map(paper => paper.entityType + paper.entityId + paper.documentId));
+    const found = sources.length ? await tx.documentLink.findMany({ where: { document: { companyId: auth.companyId, isActive: true }, entityType: { in: ['SUPPLIER_INVOICE', 'CLIENT_INVOICE', 'PAYMENT'] }, OR: [{ entityId: { in: month.map(row => row.id) } }, { documentId: { in: extra.map(paper => paper.documentId) } }] }, orderBy: [{ linkedAt: 'asc' }, { id: 'asc' }],
       select: { entityType: true, entityId: true, document: { select: { id: true, fileName: true, fileSizeBytes: true, checksum: true, storageKey: true, links: { select: { entityType: true, entityId: true } } } } } }) : [];
+    const links = found.filter(link => listed.has(link.entityType + link.entityId) || wanted.has(link.entityType + link.entityId + link.document.id));
     const papers = new Map<string, Paper>(), allowed = new Map<string, boolean>(), files = new Map(links.map(link => [link.entityType + link.entityId, [] as typeof links]));
     for (const link of links) files.get(link.entityType + link.entityId)!.push(link);
     for (const projectId of new Set(sources.map(row => row.projectId))) {
@@ -188,7 +202,7 @@ export class AccountantFileService {
 
 const lenderNames: Record<string, string> = { DIRECTOR: 'กรรมการ / Director', LENDER: 'บริษัทเงินทุน / Finance company', PERSON: 'บุคคลธรรมดา / Individual' };
 const incomeNames: Record<string, string> = { SCRAP: 'ขายเศษวัสดุ / Scrap or surplus', RENTAL: 'ให้เช่า / Rental', ASSET: 'ขายทรัพย์สินเก่า / Old asset', SERVICE: 'บริการอื่น / Other service' };
-const omittedText: Record<string, string> = { 'petty-cash': 'เงินสดย่อย / petty cash', reimbursements: 'เบิกคืนพนักงาน / reimbursements', 'other-income': 'รายได้อื่น / other income' };
+const omittedText: Record<Omitted, string> = { 'petty-cash': 'เงินสดย่อย / petty cash', reimbursements: 'เบิกคืนพนักงาน / reimbursements', 'other-income': 'รายได้อื่น / other income', borrowing: 'เงินกู้ยืมของบริษัท / company borrowing' };
 const perTax = (prefix: string, say: (th: string, en: string) => string) => Object.fromEntries(([['input-vat', 'ภาษีซื้อ', 'purchase VAT'], ['output-vat', 'ภาษีขาย', 'sales VAT'], ['wht-paid', 'ภาษีที่เราหัก', 'tax withheld'], ['wht-received', 'ภาษีที่ถูกหัก', 'tax withheld from us']] as const).map(([kind, th, en]) => [prefix + kind, say(th, en)]));
 /** Written into the workbook, so the accountant sees what is still open. */
 export const gapText: Record<string, string> = {
@@ -197,4 +211,5 @@ export const gapText: Record<string, string> = {
   'receipt-evidence': 'รายการรับเงินที่หลักฐานยังไม่ครบ / customer receipts with papers missing',
   'other-income-certificate': 'รายได้อื่นที่ถูกหักภาษีแต่ยังไม่มีหนังสือรับรอง / other income with tax withheld and no certificate',
   'bank-missing': 'ไม่มีรายการเดินบัญชีของเดือนนี้ / no bank statement for this month', 'bank-unchecked': 'รายการเดินบัญชีที่ยังไม่ได้ตรวจ / bank statements not checked yet', 'no-paper': 'รายการที่ไม่มีเอกสารแนบ / records with no paper attached', 'hidden-paper': 'เอกสารที่ผู้จัดทำไม่มีสิทธิ์เปิด / papers the maker may not open',
+  'tax-paper': 'รายการภาษีที่เอกสารซึ่งเลือกไว้หายหรือเปลี่ยนไป / tax records whose chosen paper is missing, archived or changed',
 };

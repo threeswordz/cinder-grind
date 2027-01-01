@@ -254,6 +254,7 @@ model Employee {
   requestedMaterialRequests MaterialRequest[] @relation("MaterialRequestRequester")
   receivedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestRecipient")
   issuedMaterialRequestReceipts MaterialRequestReceipt[] @relation("MaterialRequestIssuer")
+  materialReceiptBehalves MaterialRequestReceiptBehalf[]
   hrEmployment HrEmployment?
   hrPayProfiles HrPayProfile[]
   hrPayrollLines HrPayrollLine[]
@@ -290,6 +291,8 @@ model User {
   hrDepartureAccess HrDeparture[] @relation("DepartureAccess")
   hrDepartureSummaries HrDeparture[] @relation("DepartureSummary")
   hrDepartureDecisions HrDeparture[] @relation("DepartureDecision")
+  hrDepartureHistorySummaries HrDepartureDecision[] @relation("DepartureHistorySummary")
+  hrDepartureHistoryDecisions HrDepartureDecision[] @relation("DepartureHistoryDecider")
   hrDepartureChecks HrDepartureCheck[]
   hrCorrectionsAsked HrCorrectionRequest[] @relation("CorrectionMaker")
   hrCorrectionsClosed HrCorrectionRequest[] @relation("CorrectionCloser")
@@ -319,10 +322,14 @@ model User {
   madePayrollSettings HrPayrollSetting[] @relation("PayrollSettingMaker")
   approvedPayrollSettings HrPayrollSetting[] @relation("PayrollSettingApprover")
   payrollEvents HrPayrollEvent[] @relation("PayrollActor")
+  payrollReversalRequests HrPayrollPaymentReversal[] @relation("PayrollReversalRequester")
+  payrollReversalDecisions HrPayrollPaymentReversal[] @relation("PayrollReversalDecider")
+  materialReceiptBehalves MaterialRequestReceiptBehalf[]
   preparedBankReconciliations BankReconciliation[] @relation("BankPreparer")
   checkedBankReconciliations BankReconciliation[] @relation("BankChecker")
   bankReconciliationEvents BankReconciliationEvent[] @relation("BankActor")
   bankLatePayments BankLatePayment[]
+  bankLateItems BankLateItem[] @relation("BankLateItemLinker")
   confirmedAdvances SupplierAdvance[] @relation("AdvanceConfirmer")
   advanceEvents SupplierAdvanceEvent[] @relation("AdvanceActor")
   billingConfirmations ClientBillingConfirmation[] @relation("ClientBillingConfirmer")
@@ -3533,6 +3540,7 @@ model BankStatementLine {
   salaries BankStatementSalary[]
   cash BankStatementCash[]
   latePayments BankLatePayment[]
+  lateItems BankLateItem[]
   @@id([reconciliationId, lineNumber])
   @@unique([companyId, reconciliationId, lineNumber])
   @@map("bank_statement_lines")
@@ -3564,12 +3572,11 @@ model BankStatementReimbursement {
 
 // One bank transfer of salaries, named by its first recorded payment. Only the total is kept here.
 model BankStatementSalary {
-  paymentId String @id @map("payment_id") @db.Uuid
+  transferId String @id @map("transfer_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid
   reconciliationId String @map("reconciliation_id") @db.Uuid
   lineNumber Int @map("line_number")
   amount Decimal @db.Decimal(18, 2)
-  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_statement_salaries_line_fkey")
   @@index([reconciliationId, lineNumber])
   @@map("bank_statement_salaries")
@@ -3699,6 +3706,29 @@ model BankStatementCash {
 }
 
 // A payment recorded in a later month for money already explained on a checked statement.
+model BankStatementClaim {
+  sourceId String @id @map("source_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  claimedBy String @map("claimed_by") @db.VarChar(40)
+  @@index([companyId])
+  @@map("bank_statement_claims")
+}
+model BankLateItem {
+  sourceId String @id @map("source_id") @db.Uuid
+  sourceKind String @map("source_kind") @db.VarChar(15)
+  companyId String @map("company_id") @db.Uuid
+  reconciliationId String @map("reconciliation_id") @db.Uuid
+  lineNumber Int @map("line_number")
+  amount Decimal @db.Decimal(18, 2)
+  facts Json
+  note String @db.Text
+  linkedByUserId String @map("linked_by_user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  line BankStatementLine @relation(fields: [companyId, reconciliationId, lineNumber], references: [companyId, reconciliationId, lineNumber], onDelete: Restrict, onUpdate: Restrict, map: "bank_late_items_line_fkey")
+  linkedBy User @relation("BankLateItemLinker", fields: [companyId, linkedByUserId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([reconciliationId, lineNumber])
+  @@map("bank_late_items")
+}
 model BankLatePayment {
   paymentId String @id @map("payment_id") @db.Uuid
   companyId String @map("company_id") @db.Uuid
@@ -4308,8 +4338,9 @@ model HrPayrollRun {
   lines HrPayrollLine[]
   payments HrPayrollPayment[]
   events HrPayrollEvent[]
+  reversals HrPayrollPaymentReversal[]
   @@unique([companyId, id])
-  @@unique([companyId, periodStart])
+  // One payroll per period among those not cancelled; the partial unique index is in SQL.
   @@map("hr_payroll_runs")
 }
 
@@ -4341,9 +4372,36 @@ model HrPayrollPayment {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
   employee Employee @relation(fields: [companyId, employeeId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
-  bankMatch BankStatementSalary?
+  transferId String @default(dbgenerated("gen_random_uuid()")) @map("transfer_id") @db.Uuid
+  reversals HrPayrollPaymentReversal[]
   @@unique([runId, employeeId, version])
+  @@index([transferId])
   @@map("hr_payroll_payments")
+}
+
+// A request to reverse one recorded transfer, decided by a second person. One live reversal per payment (partial index in SQL).
+model HrPayrollPaymentReversal {
+  id String @id @default(uuid()) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  runId String @map("run_id") @db.Uuid
+  paymentId String @map("payment_id") @db.Uuid
+  state String @default("REQUESTED") @db.VarChar(10)
+  evidenceDate DateTime @map("evidence_date") @db.Date
+  ciphertext String @db.Text
+  requestedByUserId String @map("requested_by_user_id") @db.Uuid
+  runVersion Int @map("run_version")
+  requestedAt DateTime @default(now()) @map("requested_at") @db.Timestamptz(6)
+  decidedByUserId String? @map("decided_by_user_id") @db.Uuid
+  decidedRunVersion Int? @map("decided_run_version")
+  decidedAt DateTime? @map("decided_at") @db.Timestamptz(6)
+  decisionCiphertext String? @map("decision_ciphertext") @db.Text
+  run HrPayrollRun @relation(fields: [companyId, runId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  payment HrPayrollPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  requestedBy User @relation("PayrollReversalRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User? @relation("PayrollReversalDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@index([runId])
+  @@index([paymentId])
+  @@map("hr_payroll_payment_reversals")
 }
 
 model HrPayrollEvent {
@@ -4566,9 +4624,25 @@ model MaterialRequestReceipt {
   recordedBy User @relation(fields: [recordedByUserId], references: [id], onDelete: Restrict)
   supersedes MaterialRequestReceipt? @relation("MaterialRequestReceiptCorrection", fields: [supersedesReceiptId], references: [id], onDelete: Restrict)
   correction MaterialRequestReceipt? @relation("MaterialRequestReceiptCorrection")
+  behalf MaterialRequestReceiptBehalf?
 
   @@index([requestId, issueLinkId, recordedAt])
   @@map("material_request_receipts")
+}
+
+// Marks a receipt the Storekeeper recorded for a recipient who had left (D14).
+model MaterialRequestReceiptBehalf {
+  receiptId String @id @map("receipt_id") @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  recipientEmployeeId String @map("recipient_employee_id") @db.Uuid
+  recordedByUserId String @map("recorded_by_user_id") @db.Uuid
+  recordedAt DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  receipt MaterialRequestReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recipient Employee @relation(fields: [recipientEmployeeId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  recordedBy User @relation(fields: [recordedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("material_request_receipt_behalves")
 }
 
 model MaterialRequestOperation {
@@ -6146,9 +6220,28 @@ model HrDeparture {
   summaryBy User? @relation("DepartureSummary", fields: [summaryByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   decidedBy User? @relation("DepartureDecision", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   checks HrDepartureCheck[]
+  history HrDepartureDecision[]
   @@unique([companyId, id])
   @@index([employeeId, state])
   @@map("hr_departures")
+}
+
+model HrDepartureDecision {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId String @map("company_id") @db.Uuid
+  departureId String @map("departure_id") @db.Uuid
+  departureVersion Int @map("departure_version")
+  outcome String @db.VarChar(10)
+  summary Json
+  summaryByUserId String @map("summary_by_user_id") @db.Uuid
+  decidedByUserId String @map("decided_by_user_id") @db.Uuid
+  decidedAt DateTime @map("decided_at") @db.Timestamptz(6)
+  note String? @db.VarChar(500)
+  departure HrDeparture @relation(fields: [companyId, departureId], references: [companyId, id], onDelete: Restrict, onUpdate: Restrict)
+  summaryBy User @relation("DepartureHistorySummary", fields: [summaryByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decidedBy User @relation("DepartureHistoryDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  @@unique([departureId, departureVersion])
+  @@map("hr_departure_decisions")
 }
 
 model HrDepartureCheck {

@@ -8,6 +8,11 @@ export const runActions = {
   SAVE: { permission: 'prepare', from: ['DRAFT'], to: 'DRAFT' }, REVIEW: { permission: 'prepare', from: ['DRAFT'], to: 'REVIEWED' },
   APPROVE: { permission: 'approve', from: ['REVIEWED'], to: 'APPROVED' }, RETURN: { permission: 'approve', from: ['REVIEWED', 'APPROVED'], to: 'DRAFT' },
   PAY: { permission: 'approve', from: ['APPROVED'], to: 'APPROVED' },
+  // A payroll that was never approved can be cancelled by its preparer; it stays in history.
+  CANCEL: { permission: 'prepare', from: ['DRAFT'], to: 'CANCELLED' },
+  // A recorded transfer is reversed by a request with bank evidence and a second person's decision.
+  REVERSE: { permission: 'approve', from: ['APPROVED', 'PAID'], to: 'APPROVED' }, REVERSAL_APPROVE: { permission: 'approve', from: ['APPROVED', 'PAID'], to: 'APPROVED' },
+  REVERSAL_REJECT: { permission: 'approve', from: ['APPROVED', 'PAID'], to: 'APPROVED' },
 } as const;
 export type RunAction = keyof typeof runActions;
 const amount = (value: unknown, signed = false) => typeof value === 'string' && (signed ? /^-?\d{1,10}(\.\d{1,2})?$/ : /^\d{1,10}(\.\d{1,2})?$/).test(value) ? new Prisma.Decimal(value).toFixed(2) : invalid();
@@ -16,11 +21,14 @@ const rate = (value: unknown, maximum: number) => typeof value === 'string' && /
 const base = ['requestId', 'expectedVersion'], list = (value: unknown, maximum: number): unknown[] => Array.isArray(value) && value.length <= maximum ? value : invalid();
 
 export function ratesInput(raw: unknown) {
-  const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'baseRate', 'position', 'housingFood', 'telephone', 'vehicleCare', 'fundOpeningEmployee', 'fundOpeningCompany']);
+  const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'baseRate', 'position', 'housingFood', 'telephone', 'vehicleCare', 'fundOpeningEmployee', 'fundOpeningCompany', 'fundOpeningAsOf', 'fundOpeningSource']);
   const rates: PayRates = { baseRate: amount(v.baseRate), position: amount(v.position), housingFood: amount(v.housingFood), telephone: amount(v.telephone), vehicleCare: amount(v.vehicleCare),
     fundOpeningEmployee: optional(v.fundOpeningEmployee), fundOpeningCompany: optional(v.fundOpeningCompany) };
   if (rates.baseRate === '0.00') invalid();
-  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion), effectiveFrom: day(v.effectiveFrom), rates };
+  // Owner decision of 17 November 2026: a balance from before ERP records its cutoff and its source.
+  const opened = rates.fundOpeningEmployee !== null || rates.fundOpeningCompany !== null, asOf = v.fundOpeningAsOf == null ? null : day(v.fundOpeningAsOf), source = v.fundOpeningSource == null ? null : text(v.fundOpeningSource, 500);
+  if (opened !== (asOf !== null) || opened !== (source !== null) || asOf && asOf.getTime() > Date.now() + 7 * 3_600_000) invalid();
+  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion), effectiveFrom: day(v.effectiveFrom), rates: opened ? { ...rates, fundOpeningAsOf: asOf!.toISOString().slice(0, 10), fundOpeningSource: source } : rates };
 }
 export function settingInput(raw: unknown) {
   const v = object(raw, ['requestId', 'expectedVersion', 'effectiveFrom', 'accountantReference', 'values']);
@@ -68,7 +76,11 @@ function payInput(raw: unknown, period: { start: string; end: string }): PayInpu
 }
 /** SAVE with no lines prepares every missing or out-of-date person from the current records. */
 export function runCommand(action: RunAction, raw: unknown, period: { start: string; end: string }) {
-  const v = object(raw, [...base, ...(action === 'SAVE' ? ['lines'] : action === 'RETURN' ? ['reason'] : action === 'APPROVE' ? ['substitution'] : action === 'PAY' ? ['payments'] : [])]);
+  const fields = { SAVE: ['lines'], REVIEW: [], APPROVE: ['substitution'], RETURN: ['reason'], PAY: ['payments'], CANCEL: ['reason'],
+    REVERSE: ['paymentId', 'reason', 'evidenceReference', 'evidenceDate'], REVERSAL_APPROVE: ['reversalId'], REVERSAL_REJECT: ['reversalId', 'note'] } satisfies Record<RunAction, string[]>;
+  const v = object(raw, [...base, ...fields[action]]);
+  const reversal = action === 'REVERSE' ? { paymentId: uuid(v.paymentId), reason: text(v.reason), evidenceReference: text(v.evidenceReference, 200), evidenceDate: day(v.evidenceDate) } : null;
+  const decision = action === 'REVERSAL_APPROVE' || action === 'REVERSAL_REJECT' ? { reversalId: uuid(v.reversalId), note: action === 'REVERSAL_REJECT' ? text(v.note) : null } : null;
   const lines = action === 'SAVE' ? list(v.lines, 200).map(row => lineInput(row, period)) : [], payments = action === 'PAY' ? list(v.payments, 1000).map(item => {
     const row = object(item, ['employeeId', 'amount', 'paidOn', 'reference']), value = amount(row.amount);
     return value === '0.00' ? invalid() : { employeeId: uuid(row.employeeId), amount: value, paidOn: day(row.paidOn), reference: text(row.reference, 200) };
@@ -77,5 +89,5 @@ export function runCommand(action: RunAction, raw: unknown, period: { start: str
   if (action === 'PAY' && !payments.length) invalid();
   const s = v.substitution == null ? null : object(v.substitution, ['reason', 'from', 'through']), substitution = s && { reason: text(s.reason), from: day(s.from), through: day(s.through) };
   if (substitution && substitution.through < substitution.from) invalid();
-  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion, 1), reason: action === 'RETURN' ? text(v.reason) : null, lines, payments, substitution };
+  return { requestId: uuid(v.requestId), expectedVersion: integer(v.expectedVersion, 1), reason: action === 'RETURN' || action === 'CANCEL' ? text(v.reason) : null, lines, payments, substitution, reversal, decision };
 }

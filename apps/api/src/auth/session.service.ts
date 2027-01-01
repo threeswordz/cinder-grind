@@ -7,6 +7,8 @@ import { withXpCompanyAuthorityWrite } from '../authorization/xp-authority-trans
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthenticatedUserContext } from './auth.types';
 import { randomOpaqueToken, sha256Hex } from './crypto.util';
+import { effectiveSessionExpiry } from './departure-cutoff';
+import { withoutCutoff } from './request-actor';
 import { sessionAuthority } from './session-authority';
 
 const DEFAULT_SESSION_TTL_HOURS = 8;
@@ -60,7 +62,7 @@ export class SessionService {
   // winning before the fence cannot be bypassed using the old password result.
   async create(verified: { id: string; companyId: string; email: string; passwordHash: string }) {
     const identity = { ...verified };
-    return this.writeWithRetry(identity.companyId, async (tx) => {
+    return withoutCutoff(() => this.writeWithRetry(identity.companyId, async (tx) => {
       const user = await tx.user.findFirst({
         where: {
           id: identity.id, companyId: identity.companyId, email: identity.email,
@@ -84,7 +86,7 @@ export class SessionService {
         sessionId: session.id, sessionToken, csrfToken, expiresAt,
         user: { id: user.id, companyId: user.companyId, email: user.email, displayName: user.displayName },
       };
-    });
+    }));
   }
 
   async resolve(sessionToken: string): Promise<AuthenticatedUserContext | null> {
@@ -120,7 +122,12 @@ export class SessionService {
       return null;
     }
 
-    await this.settleStoreCovers(session.user.companyId, session.user.id);
+    // A session written while a departure was closing access can miss the stored limit, so the cutoff is checked here too.
+    const { companyId: ownCompany, employeeId } = session.user;
+    if (employeeId && await this.prisma.hrDeparture.count({ where: { companyId: ownCompany, employeeId, accessAt: { not: null }, state: { not: 'CANCELLED' }, endsAt: { lte: new Date() } } })) return null;
+
+    // Settlement is the system's own change, made for whoever happens to ask first.
+    await withoutCutoff(() => this.settleStoreCovers(session.user.companyId, session.user.id));
 
     const { roleCodes, permissions } = sessionAuthority(session.user.companyId, session.user.userRoles);
 
@@ -164,16 +171,17 @@ export class SessionService {
       const session = await tx.userSession.findFirst({
         where: { id: sessionId, userId, revokedAt: null,
           user: { companyId, isActive: true, company: { isActive: true } } },
-        select: { expiresAt: true },
+        select: { id: true },
       });
-      if (!session || session.expiresAt.getTime() <= Date.now()) {
+      const expiresAt = session && await effectiveSessionExpiry(tx, companyId, userId, sessionId);
+      if (!expiresAt || expiresAt.getTime() <= Date.now()) {
         throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
       }
       const csrfToken = randomOpaqueToken();
       await tx.userSession.update({
         where: { id: sessionId }, data: { csrfTokenHash: sha256Hex(csrfToken) },
       });
-      if (session.expiresAt.getTime() <= Date.now()) {
+      if (expiresAt.getTime() <= Date.now()) {
         throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
       }
       return csrfToken;
@@ -182,7 +190,8 @@ export class SessionService {
 
   async revoke(auth: AuthenticatedUserContext): Promise<void> {
     const { companyId, userId, sessionId, csrfTokenHash } = auth;
-    await this.writeWithRetry(companyId, async (tx) => {
+    // Signing out stays possible after the cutoff.
+    await withoutCutoff(() => this.writeWithRetry(companyId, async (tx) => {
       const session = await tx.userSession.findFirst({
         where: { id: sessionId, userId, user: { companyId } },
         select: { revokedAt: true, csrfTokenHash: true },
@@ -198,6 +207,6 @@ export class SessionService {
         where: { id: sessionId, userId, revokedAt: null }, data: { revokedAt: new Date() },
       });
       // Ordinary logout never writes security-triggered check invalidation.
-    });
+    }));
   }
 }

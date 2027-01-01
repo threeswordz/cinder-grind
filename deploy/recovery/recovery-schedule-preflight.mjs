@@ -1,4 +1,5 @@
 // INF02: read-only scheduling advice. A due capture still needs a drained site and operator authority.
+import {realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inspectCaptureRoot} from './recovery-capture-inspect.mjs';
@@ -32,7 +33,7 @@ export async function preflightRecoverySchedule({captureRoot,copyRoot,receiptSha
  // Assess the exact age after the final inspection, not at the earlier byte-check sample.
  return decideCaptureSchedule(finalInspection,freshness,leadSeconds,nowMs??Date.now());
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  const [captureRoot,copyRoot,receiptSha256,expectedFingerprint,expectedRelease,lead]=process.argv.slice(2);
  const result=process.argv.length===8&&/^[1-9][0-9]{0,4}$/u.test(lead)?await preflightRecoverySchedule({captureRoot,copyRoot,receiptSha256,expectedFingerprint,expectedRelease,leadSeconds:Number(lead)}):hold('SCHEDULE_INPUT_INVALID');
  console.log(JSON.stringify(result));if(result.status==='HOLD'||result.status==='CAPTURE_OVERDUE_OPERATOR_ACTION_REQUIRED'||result.status==='CAPTURE_DUE_OPERATOR_ACTION_REQUIRED')process.exitCode=1;

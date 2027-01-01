@@ -11,18 +11,20 @@ export const routes = {
   // Owner decisions, 26 December 2026: site leaders above foreman send their own leave; HR's own requests go to the General Manager alone.
   HR_LEAVE_LEADER: { maker: 'SELF', checkers: ['HR', 'BEN'] }, HR_LEAVE_HR: { maker: 'SELF', checkers: ['BEN'] }, HR_OVERTIME_HR: { maker: 'SELF', checkers: ['BEN'] },
   HR_OVERTIME_LEADER: { maker: 'SELF', checkers: ['HR', 'BEN'] }, HR_LEAVE_MANAGER: { maker: 'SELF', checkers: ['FINANCE'] },
+  // Owner decision D19: a Foreman or Storekeeper sends their own overtime through the same checkers as a Foreman's leave.
+  HR_OVERTIME_SITE_SELF: { maker: 'SELF', checkers: ['PM', 'HR', 'BEN'] },
 } as const satisfies Record<string, { maker: HrActor; checkers: readonly RequestActor[] }>;
 export type RouteCode = keyof typeof routes;
 export const isRoute = (code: string): code is RouteCode => Object.hasOwn(routes, code);
-export type RouteWorker = WorkerKind | 'HR' | 'MANAGER';
+export type RouteWorker = WorkerKind | 'STOREKEEPER' | 'HR' | 'MANAGER';
 export const workerKind = (siteKind: string, rights: readonly string[]): RouteWorker => rights.includes(actorRight.BEN) ? 'MANAGER' : siteKind === 'OFFICE' ? rights.includes(actorRight.HR) ? 'HR' : 'OFFICE'
-  : [actorRight.PM, actorRight.HR].some(right => rights.includes(right)) ? 'SITE_LEADER' : rights.includes(actorRight.FOREMAN) ? 'FOREMAN' : 'SITE_WORKER';
+  : [actorRight.PM, actorRight.HR].some(right => rights.includes(right)) ? 'SITE_LEADER' : rights.includes(actorRight.FOREMAN) ? 'FOREMAN' : rights.includes(actorRight.STORE) ? 'STOREKEEPER' : 'SITE_WORKER';
 /** Null when nobody has decided the route: the General Manager's own overtime. */
 export function routeFor(kind: RequestKind, worker: RouteWorker): RouteCode | null {
   if (worker === 'HR') return kind === 'OVERTIME' ? 'HR_OVERTIME_HR' : 'HR_LEAVE_HR';
   if (worker === 'MANAGER') return kind === 'OVERTIME' ? null : 'HR_LEAVE_MANAGER';
   if (worker === 'SITE_LEADER') return kind === 'OVERTIME' ? 'HR_OVERTIME_LEADER' : 'HR_LEAVE_LEADER';
-  if (kind === 'OVERTIME') return worker === 'OFFICE' ? 'HR_OVERTIME_OFFICE' : 'HR_OVERTIME_SITE';
+  if (kind === 'OVERTIME') return worker === 'OFFICE' ? 'HR_OVERTIME_OFFICE' : worker === 'FOREMAN' || worker === 'STOREKEEPER' ? 'HR_OVERTIME_SITE_SELF' : 'HR_OVERTIME_SITE';
   return worker === 'OFFICE' ? 'HR_LEAVE_OFFICE' : worker === 'FOREMAN' ? 'HR_LEAVE_FOREMAN' : 'HR_LEAVE_SITE';
 }
 

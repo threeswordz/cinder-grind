@@ -347,17 +347,19 @@ export class SchedulingService {
     data: { activityTypeCode: string; activityTypeName: string },
   ) {
     try {
-      const created = await this.prisma.activityType.create({
-        data: { companyId: context.auth.companyId, ...data },
+      return await this.prisma.$transaction(async (tx) => {
+        const created = await tx.activityType.create({
+          data: { companyId: context.auth.companyId, ...data },
+        });
+        await this.audit.record({
+          ...context,
+          entityType: 'ACTIVITY_TYPE',
+          entityId: created.id,
+          action: 'CREATE',
+          newValues: created,
+        }, tx);
+        return created;
       });
-      await this.audit.record({
-        ...context,
-        entityType: 'ACTIVITY_TYPE',
-        entityId: created.id,
-        action: 'CREATE',
-        newValues: created,
-      });
-      return created;
     } catch (error) {
       this.throwDuplicate(error, 'Activity Type code is already in use.');
       throw error;
@@ -374,16 +376,18 @@ export class SchedulingService {
         where: { id, companyId: context.auth.companyId },
       });
       if (!before) throw this.notFound('ACTIVITY_TYPE_NOT_FOUND', 'Activity Type');
-      const after = await this.prisma.activityType.update({ where: { id }, data });
-      await this.audit.record({
-        ...context,
-        entityType: 'ACTIVITY_TYPE',
-        entityId: id,
-        action: 'UPDATE',
-        oldValues: before,
-        newValues: after,
+      return await this.prisma.$transaction(async (tx) => {
+        const after = await tx.activityType.update({ where: { id }, data });
+        await this.audit.record({
+          ...context,
+          entityType: 'ACTIVITY_TYPE',
+          entityId: id,
+          action: 'UPDATE',
+          oldValues: before,
+          newValues: after,
+        }, tx);
+        return after;
       });
-      return after;
     } catch (error) {
       this.throwDuplicate(error, 'Activity Type code is already in use.');
       throw error;
@@ -399,19 +403,21 @@ export class SchedulingService {
       where: { id, companyId: context.auth.companyId },
     });
     if (!before) throw this.notFound('ACTIVITY_TYPE_NOT_FOUND', 'Activity Type');
-    const after = await this.prisma.activityType.update({
-      where: { id },
-      data: { isActive },
+    return this.prisma.$transaction(async (tx) => {
+      const after = await tx.activityType.update({
+        where: { id },
+        data: { isActive },
+      });
+      await this.audit.record({
+        ...context,
+        entityType: 'ACTIVITY_TYPE',
+        entityId: id,
+        action: isActive ? 'REACTIVATE' : 'ARCHIVE',
+        oldValues: before,
+        newValues: after,
+      }, tx);
+      return after;
     });
-    await this.audit.record({
-      ...context,
-      entityType: 'ACTIVITY_TYPE',
-      entityId: id,
-      action: isActive ? 'REACTIVATE' : 'ARCHIVE',
-      oldValues: before,
-      newValues: after,
-    });
-    return after;
   }
 
   async activityOptions(auth: AuthenticatedUserContext, projectId: string) {

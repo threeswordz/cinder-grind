@@ -1,5 +1,5 @@
 GRANT USAGE ON SCHEMA public TO erp_ci_startup_runtime;
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope) TO erp_ci_startup_runtime;
+GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid), public.xp_authority_epoch_advance(uuid), public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope), public.xp_session_effective_expiry(uuid,uuid,uuid), public.xp_access_cutoff_bind(uuid,uuid,uuid) TO erp_ci_startup_runtime;
 GRANT SELECT ON public.companies,public.users,public.user_sessions,public.roles,public.user_roles,public.role_permissions,public.employees,public.projects,public.project_members,public.approval_workflows,public.approval_steps,public.approval_step_roles,public.permissions,public.xp_receiving_check_origins,public.xp_receiving_check_invalidations TO erp_ci_startup_runtime;
 GRANT SELECT ON public.purchase_orders TO erp_ci_startup_runtime;
 GRANT UPDATE ON public.purchase_orders TO erp_ci_startup_runtime;
@@ -46,3 +46,6 @@ GRANT UPDATE ON public.receiving_deliveries TO erp_ci_startup_runtime;
 GRANT UPDATE ON public.documents TO erp_ci_startup_runtime;
 GRANT INSERT ON public.stock_transactions TO erp_ci_startup_runtime;
 GRANT INSERT ON public.material_uom_effect_pins TO erp_ci_startup_runtime;
+-- #590: disposable CI startup role only; login limiter and invoker-rights guards.
+GRANT SELECT,INSERT,UPDATE,DELETE ON public.login_rate_limit_buckets TO erp_ci_startup_runtime;
+GRANT SELECT ON public.hr_departures,public.ledger_entries,public.payment_cheques,public.payment_plan_instalments,public.payment_plans,public.supplier_advance_events,public.supplier_advances TO erp_ci_startup_runtime;

@@ -680,23 +680,22 @@ export class SubcontractsService {
   }
 
   private async ensureAgreementSequence(companyId: string) {
-    await this.prisma.numberSequence.upsert({
-      where: {
-        companyId_sequenceCode: {
+    // Concurrent first use: an empty upsert can raise a raw P2002 when both
+    // requests saw no row. ON CONFLICT DO NOTHING, as for the claim sequence;
+    // NumberSequenceService.next() then locks and checks the retained policy.
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
+      data: [
+        {
           companyId,
+          entityType: 'SUBCONTRACT_AGREEMENT',
           sequenceCode: 'SUBCONTRACT_AGREEMENT',
+          formatTemplate: 'SCYYMM-###',
+          resetRule: 'MONTHLY',
+          nextValue: 1,
         },
-      },
-      create: {
-        companyId,
-        entityType: 'SUBCONTRACT_AGREEMENT',
-        sequenceCode: 'SUBCONTRACT_AGREEMENT',
-        formatTemplate: 'SCYYMM-###',
-        resetRule: 'MONTHLY',
-        nextValue: 1,
-      },
-      update: {},
-    });
+      ],
+      skipDuplicates: true,
+    }));
   }
 
   private agreementInclude() {

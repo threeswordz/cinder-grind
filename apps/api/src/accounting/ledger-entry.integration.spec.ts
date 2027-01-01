@@ -37,9 +37,9 @@ test('ACC-01 finance movements reach the ledger only by an agreed rule, a checke
     };
     const E = 'accounting.entry.', P = 'finance.petty_cash.', Y = 'finance.payment.', R = 'finance.reimbursement.', I = 'finance.supplier_invoice.', A = 'finance.advance.', see = [E + 'view', 'projects.access_all'];
     // The clerk and the approver both hold every ledger right, so only the different-person rule separates them.
-    const clerk = await actor('CLERK', [...see, E + 'prepare', E + 'approve', Y + 'view', Y + 'create', Y + 'edit', Y + 'submit', Y + 'cancel', A + 'view', A + 'manage', R + 'view', R + 'pay', I + 'view', I + 'create', I + 'submit']);
-    const boss = await actor('BOSS', [...see, E + 'prepare', E + 'approve', P + 'view', P + 'request', P + 'approve', Y + 'view', Y + 'approve', Y + 'cancel', R + 'view', R + 'approve', I + 'view', I + 'approve']);
-    const site = await actor('SITE', [R + 'view', A + 'view', A + 'request']), manager = await actor('MANAGER', [A + 'view', A + 'confirm', R + 'view', R + 'review']);
+    const clerk = await actor('CLERK', [...see, 'documents.document.view', E + 'prepare', E + 'approve', Y + 'view', Y + 'create', Y + 'edit', Y + 'submit', Y + 'cancel', A + 'view', A + 'manage', R + 'view', R + 'pay', I + 'view', I + 'create', I + 'submit']);
+    const boss = await actor('BOSS', [...see, 'documents.document.view', E + 'prepare', E + 'approve', P + 'view', P + 'request', P + 'approve', Y + 'view', Y + 'approve', Y + 'cancel', R + 'view', R + 'approve', I + 'view', I + 'approve']);
+    const site = await actor('SITE', ['documents.document.view', R + 'view', A + 'view', A + 'request']), manager = await actor('MANAGER', [A + 'view', A + 'confirm', R + 'view', R + 'review']);
     const reader = await actor('READER', see), partial = await actor('PARTIAL', [E + 'view', E + 'prepare']), foreign = await actor('FOREIGN', [...see, E + 'prepare', E + 'approve'], other.id);
     type Actor = typeof clerk;
     const send = async (url: string, who: Actor | null, body: unknown, expected: number | string, headers = {}) => {
@@ -187,6 +187,38 @@ test('ACC-01 finance movements reach the ledger only by an agreed rule, a checke
     page = await look(); assert.ok(late === null || page.movements.every((m: any) => m.sourceId !== late.id), 'ordinary supplier payments keep their own route');
     await entry(sheets, clerk, { id: key(), digest: 'b'.repeat(64) }, 'LEDGER_PERIOD_CLOSED');
     assert.equal(await db.auditLog.count({ where: { companyId: company.id, entityType: { startsWith: 'LEDGER_ENTRY_' } } }), 2 * (8 + 3), 'each rule and sheet is prepared once and decided once');
+
+    // A rule may start earlier as long as no posted entry would change its rule.
+    await agree(form('DEPOSIT_PAID', prepaid, bank, { effectiveFrom: '2025-12-31' }));
+    await entry('rules', clerk, form('DEPOSIT_PAID', cost, bank, { effectiveFrom: '2026-01-05' }), 'LEDGER_RULE_TOO_EARLY');
+
+    // A cancelled deposit payment leaves no deduction to post, and a posted deduction keeps its deposit payment.
+    const paidDeposit = async (date: string) => {
+      const asked = await call('projects/' + project.id + '/advances', site, { requestKey: key(), supplierId: supplier.id, amount: '3.00', reason: 'Synthetic', recovery: 'INSTALMENTS', recoveryTerms: 'Synthetic', evidence: await proof('QUOTATION', 'DEPOSIT_REQUEST', 'AGREEMENT') });
+      const row = await step('advances', await step('advances', asked, 'confirm', manager), 'pay', clerk, { date, paymentMethod: 'Bank transfer' });
+      await payments.submit({ auth: clerk.auth }, row.payment.id, paymentFlow, key()); await payments.approve({ auth: boss.auth }, row.payment.id, key(), 'Synthetic');
+      return (await call('projects/' + project.id + '/advances', clerk)).advances.find((item: any) => item.id === row.id);
+    };
+    const waiting = async () => status(await look(current)).filter((r: any) => r[2] !== 'POSTED').map((r: any) => r.slice(0, 3)), stop = (id: string) => payments.cancel({ auth: boss.auth }, id, key(), 'Synthetic');
+    const dropped = await paidDeposit(today); await step('advances', dropped, 'apply', clerk, { invoiceId: invoice.id, amount: '3.00' });
+    assert.deepEqual(await waiting(), [['DEPOSIT_DEDUCTED', '3', 'READY'], ['DEPOSIT_PAID', '3', 'READY']]);
+    await stop(dropped.payment.id); assert.deepEqual(await waiting(), []);
+    const kept = await paidDeposit(today); await step('advances', kept, 'apply', clerk, { invoiceId: invoice.id, amount: '3.00' });
+    // With the bank account out of use, the deduction posts and the deposit itself does not.
+    await db.glAccount.update({ where: { id: bank }, data: { isActive: false } });
+    page = await look(current); sheet = { id: key(), digest: page.digest }; await entry('periods/' + current.id + '/sheets', clerk, sheet); await decide(boss, { accept: true });
+    await db.glAccount.update({ where: { id: bank }, data: { isActive: true } }); assert.deepEqual(await waiting(), [['DEPOSIT_PAID', '3', 'READY']]);
+    await assert.rejects(stop(kept.payment.id), (e: any) => e.getResponse?.().code === 'PAYMENT_IN_LEDGER');
+    await assert.rejects(db.payment.update({ where: { id: kept.payment.id }, data: { state: 'CANCELLED', cancelledByUserId: boss.user.id, cancelledAt: new Date(), cancellationReason: 'x' } }), /PAYMENT_IN_LEDGER/);
+
+    // Posting and cancelling the same payment at once: one wins and the other is told to retry, never a server error.
+    for (let round = 0; round < 8; round++) {
+      const rival = await paidDeposit(today); page = await look(current); sheet = { id: key(), digest: page.digest }; await entry('periods/' + current.id + '/sheets', clerk, sheet);
+      const [posted, cancelled] = await Promise.all([fetch(ledger + '/accounting/entries/sheets/' + sheet.id + '/decision', { method: 'POST', body: JSON.stringify({ accept: true, digest: sheet.digest }),
+        headers: { 'content-type': 'application/json', cookie: 'erp_session=' + boss.issued.sessionToken, 'x-csrf-token': boss.issued.csrfToken } }).then(r => r.status), stop(rival.payment.id).then(() => 200, (e: any) => e.getStatus?.() ?? String(e))]);
+      assert.ok([200, 409].includes(posted) && [200, 409].includes(cancelled) && (posted !== 200 || cancelled !== 200), 'round ' + round + ': posted ' + posted + ', cancelled ' + cancelled);
+      if (posted !== 200) await decide(boss, cancelled === 200 ? { accept: false, reason: 'Payment cancelled' } : { accept: true });
+    }
     // Other tests check that no role holds these rights by default.
     await db.rolePermission.deleteMany({ where: { role: { companyId: { in: [company.id, other.id] } }, permission: { permissionCode: { startsWith: E } } } });
     console.log('LEDGER_ENTRY_NATIVE_PASS');

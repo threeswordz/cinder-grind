@@ -39,8 +39,8 @@ test('ACC04.1-ACC04.2 transfers and cash need their evidence, and a failed trans
       return { user, role, auth, issued };
     };
     const pay = 'finance.payment.', bills = 'finance.supplier_invoice.';
-    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', 'finance.cheque.view', 'finance.cheque.track', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
-    const clerk = await actor('CLERK', [pay + 'view', pay + 'submit'], a.id), nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
+    const porn = await actor('ACCOUNTING', ['documents.document.view', pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', 'finance.cheque.view', 'finance.cheque.track', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', 'finance.ap.view'], a.id);
+    const clerk = await actor('CLERK', ['documents.document.view', pay + 'view', pay + 'submit'], a.id), nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', bills + 'view', bills + 'approve', 'finance.ap.view'], a.id);
     const outsider = await actor('OUTSIDER', [pay + 'view', pay + 'submit', pay + 'cancel'], b.id);
     type Actor = typeof clerk;
     const call = async (path: string, who: Actor | null, body?: unknown, status = body === undefined ? 200 : 201, headers = {}) => {
@@ -88,9 +88,27 @@ test('ACC04.1-ACC04.2 transfers and cash need their evidence, and a failed trans
     await step(one, 'send', porn, 0, { ...sent, evidence: await proof(other, 'TRANSFER_SLIP') }, 422);
     await step(one, 'send', porn, 0, { ...sent, evidence: [{ kind: 'TRANSFER_SLIP', documentId: await file(one, { isActive: false }) }] }, 422);
     await step(one, 'confirm', porn, 0, { date: '2026-01-06', evidence: await proof(one, 'BANK_CONFIRMATION', 'RECIPIENT_PROOF') }, 409);
+    const mixed = await slip(one);
+    await assert.rejects(db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'HR_PRIVATE', entityId: randomUUID(), linkedByUserId: porn.user.id } }), /Unsupported Document Link entity type/);
+    await db.documentLink.create({ data: { documentId: mixed.evidence[0]!.documentId, entityType: 'SUPPLIER_INVOICE', entityId: b1, linkedByUserId: porn.user.id } });
+    await step(one, 'send', clerk, 0, mixed, 422);
+    assert.equal((await read(one)).state, 'NONE');
+
     const body = { requestKey: randomUUID(), expectedVersion: 0, ...sent };
     assert.deepEqual([(await call('payments/' + one + '/proof/send', porn, body)).version, (await call('payments/' + one + '/proof/send', porn, body)).version], [1, 1]);
     assert.equal((await call('payments/' + one + '/proof/send', porn, { ...body, reference: 'Other' }, 409)).code, 'IDEMPOTENCY_KEY_REUSED');
+
+    const visibleBefore = await read(one, porn);
+    assert.equal(visibleBefore.events[0].evidence[0].documentId, sent.evidence[0]!.documentId);
+    assert.ok((await read(one, nancy)).events.every((event: any) => event.evidence.length === 0));
+    const docView = await db.permission.findUniqueOrThrow({ where: { permissionCode: 'documents.document.view' } });
+    await db.rolePermission.deleteMany({ where: { roleId: porn.role.id, permissionId: docView.id } });
+    const revokedReplay = await call('payments/' + one + '/proof/send', porn, body);
+    assert.equal(revokedReplay.version, 1);
+    assert.ok(revokedReplay.events.every((event: any) => event.evidence.length === 0));
+    assert.ok(!JSON.stringify(revokedReplay).includes(sent.evidence[0]!.documentId));
+    await db.rolePermission.create({ data: { roleId: porn.role.id, permissionId: docView.id } });
+    assert.deepEqual((await read(one, porn)).events, visibleBefore.events);
 
     // Once sent it cannot be cancelled without evidence or paid again by cheque.
     const cheque = (id: string, status?: number) => call('payments/' + id + '/cheques', porn, { requestKey: randomUUID(), bankName: 'Bank', accountNumber: '1234567890', chequeNumber: String(Date.now()), chequeDate: '2026-01-06' }, status);

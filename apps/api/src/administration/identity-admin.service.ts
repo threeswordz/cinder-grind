@@ -234,6 +234,7 @@ export class IdentityAdminService {
           await revokeXpSecurityUsers(tx, context.auth, [id], 'USER_DEACTIVATED', context.correlationId);
         }
 
+
         await this.audit.record(
           {
             ...context,

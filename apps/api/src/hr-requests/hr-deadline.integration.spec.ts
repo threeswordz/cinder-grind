@@ -42,7 +42,7 @@ test('KOH-08 HR sees each date in time, records private-document dates and close
     // Access needs the right and the Company grant; one HR person can look after both companies separately.
     await call('', null, undefined, 401); await call('', noGrant, undefined, 'HR_NOT_FOUND'); await call('', other, undefined, 'HR_NOT_FOUND'); await call('', viewer, undefined, 'HR_NOT_FOUND', b.id);
     const brief = (page: any) => page.due.map((r: any) => [r.employeeCode, r.kind, r.stage]); let page = await call('', koh);
-    assert.deepEqual(brief(page), [['E2', 'CONTRACT', 'THREE'], ['E1', 'PROBATION', 'SEVEN']]); assert.deepEqual(page.missingEnd.map((r: any) => r.employeeCode), ['E4']); assert.deepEqual(page.people.map((r: any) => r.employeeCode), ['E1', 'E2', 'E3', 'E4', 'E6']);
+    assert.deepEqual(brief(page), [['E5', 'CONTRACT', 'OVERDUE'], ['E2', 'CONTRACT', 'THREE'], ['E1', 'PROBATION', 'SEVEN']]); assert.deepEqual(page.missingEnd.map((r: any) => r.employeeCode), ['E4']); assert.deepEqual(page.people.map((r: any) => r.employeeCode), ['E1', 'E2', 'E3', 'E4', 'E5', 'E6']);
     assert.deepEqual(brief(await call('', koh, undefined, 200, b.id)), [['F1', 'PROBATION', 'THREE']]); const seen = await call('', viewer); assert.equal(seen.canManage, false); assert.equal(seen.people.length, 0);
 
     // Recording: repeated sends record once; a wrong person, company or kind is refused.
@@ -59,6 +59,12 @@ test('KOH-08 HR sees each date in time, records private-document dates and close
     await call('/' + permit.id + '/close', koh, { state: 'DONE', outcome: 'Renewed' }); await call('/' + permit.id + '/close', koh, { state: 'CANCELLED', outcome: 'Mistake' }, 'HR_DEADLINE_CLOSED');
     await assert.rejects(db.hrDeadline.update({ where: { id: permit.id }, data: { outcome: 'x' } }), /HR_DEADLINE_INVALID/); await assert.rejects(db.hrDeadline.delete({ where: { id: permit.id } }), /HR_DEADLINE_IMMUTABLE/); await assert.rejects(db.$executeRaw`TRUNCATE hr_deadlines`, /HR_DEADLINE_IMMUTABLE/);
     const log = await db.auditLog.findMany({ where: { companyId: a.id, entityType: 'HR_DEADLINE' } }); assert.equal(log.length, 4); assert.ok(!JSON.stringify(log).includes('permit'), 'the general log never names the document');
+    // A date marked done does not come back from the employment record; a cancelled note leaves the record's date in place.
+    const probationLine = (await call('', koh)).due.find((r: any) => r.employeeCode === 'E1'); page = await call('/' + probationLine.id + '/close', koh, { state: 'DONE', outcome: 'Passed' }); assert.deepEqual(page.due.filter((r: any) => r.employeeCode === 'E1'), []);
+    const note = { id: key(), employeeId: contract, kind: 'CONTRACT', dueOn: text(inDays(3)), detail: 'Entered by mistake' }; await call('', koh, note); page = await call('/' + note.id + '/close', koh, { state: 'CANCELLED', outcome: 'Mistake' });
+    assert.deepEqual(page.due.filter((r: any) => r.employeeCode === 'E2').map((r: any) => [r.kind, r.id]), [['CONTRACT', null]]);
+    // Someone no longer employed is not chased.
+    await db.employee.updateMany({ where: { companyId: a.id, employeeCode: 'E5' }, data: { isActive: false } }); assert.deepEqual((await call('', koh)).due.filter((r: any) => r.employeeCode === 'E5'), []);
     console.log('HR_DEADLINE_NATIVE_PASS');
   } finally { await app.close(); }
 });

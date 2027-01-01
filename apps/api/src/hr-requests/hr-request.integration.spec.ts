@@ -37,7 +37,7 @@ test('leave and overtime follow the confirmed approval routes', async () => {
       });
       return { id: employee.id, user, role, issued: await sessions.create(user) };
     };
-    const store = await person('STORE', 'SITE', ['view', 'store'], site.id), foreman = await person('FOREMAN', 'SITE', ['view', 'self', 'foreman'], site.id), pm = await person('PM', 'SITE', ['view', 'self', 'pm'], site.id);
+    const store = await person('STORE', 'SITE', ['view', 'store', 'self'], site.id), foreman = await person('FOREMAN', 'SITE', ['view', 'self', 'foreman'], site.id), pm = await person('PM', 'SITE', ['view', 'self', 'pm'], site.id);
     const hr = await person('HR', 'OFFICE', ['view', 'self', 'hr']), manager = await person('MANAGER', 'OFFICE', ['view', 'self', 'manager']), finance = await person('FINANCE', 'OFFICE', ['view', 'manager_leave']), office = await person('OFFICE', 'OFFICE', ['view', 'self']);
     const worker = await person('WORKER', 'SITE', null, site.id), away = await person('AWAY', 'SITE', ['view', 'foreman', 'store'], elsewhere.id), plain = await person('PLAIN', 'OFFICE', []);
     type Actor = typeof store;
@@ -62,7 +62,7 @@ test('leave and overtime follow the confirmed approval routes', async () => {
 
     // Who may raise what is offered and enforced from the same facts.
     const offered = async (who: Actor) => (await call('', who)).people.map((p: any) => p.employeeCode + ':' + p.options.map((o: any) => o.kind[0]).join(''));
-    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:L', 'WORKER:L'], ['FOREMAN:L'], ['FOREMAN:O', 'PM:LO', 'STORE:O', 'WORKER:O'], ['OFFICE:LO'], ['MANAGER:L']]);
+    assert.deepEqual([await offered(store), await offered(foreman), await offered(pm), await offered(office), await offered(manager)], [['STORE:LO', 'WORKER:L'], ['FOREMAN:LO'], ['PM:LO', 'WORKER:O'], ['OFFICE:LO'], ['MANAGER:L']]);
     for (const [who, body] of [[foreman, leave(worker.id, site.id, '2026-01-05')], [store, leave(foreman.id, site.id, '2026-01-05')], [store, overtime(worker.id, site.id, '2026-01-05')], [away, leave(worker.id, site.id, '2026-01-05')], [office, leave(hr.id, null, '2026-01-05')], [pm, leave(pm.id, elsewhere.id, '2026-01-05')]] as const) await call('', who, body, 403);
     await call('', store, leave(worker.id, site.id, '2024-12-31'), 409);
 
@@ -106,6 +106,36 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     const desk = await call('', office, leave(office.id, null, '2026-01-09'));
     await decide(desk.id, hr, 1); await decide(desk.id, manager, 2, 'REJECT');
     assert.deepEqual([(await seen(foreman, own.id)).state, (await seen(pm, extra.id)).state, (await seen(office, desk.id)).state], ['APPROVED', 'APPROVED', 'REJECTED']);
+    // Owner decision D19: a Foreman and a Storekeeper send their own overtime: the Project Manager, HR, then the General Manager.
+    for (const person of [foreman, store]) await call('', pm, overtime(person.id, site.id, '2026-01-13'), 403);
+    const late = overtime(foreman.id, site.id, '2026-01-13'), own2 = await call('', foreman, late);
+    assert.deepEqual(await call('', foreman, late), own2);
+    await decide(own2.id, foreman, 1, 'APPROVE', {}, 404);
+    await decide(own2.id, hr, 2, 'APPROVE', {}, 409);
+    await decide(own2.id, away, 1, 'APPROVE', {}, 404);
+    // A Project Manager whose assignment has ended decides nothing there.
+    const pmAt = { employeeId: pm.id, projectId: site.id };
+    await db.projectMember.updateMany({ where: pmAt, data: { endDate: new Date('2026-01-31') } });
+    await decide(own2.id, pm, 1, 'APPROVE', {}, 404);
+    await db.projectMember.updateMany({ where: pmAt, data: { endDate: null } });
+    await decide(own2.id, pm, 1); await decide(own2.id, pm, 1); await decide(own2.id, hr, 2); await decide(own2.id, manager, 3);
+    const stock = await call('', store, overtime(store.id, site.id, '2026-01-13'));
+    await decide(stock.id, pm, 1); await decide(stock.id, hr, 2); await decide(stock.id, manager, 3);
+    assert.deepEqual([(await seen(foreman, own2.id)).state, (await seen(store, stock.id)).state, await seen(store, own2.id), await seen(office, stock.id)], ['APPROVED', 'APPROVED', undefined, undefined]);
+    // Someone whose assignment has ended raises nothing there.
+    await db.projectMember.updateMany({ where: { employeeId: foreman.id, projectId: site.id }, data: { endDate: new Date('2026-01-31') } });
+    await call('', foreman, overtime(foreman.id, site.id, '2026-01-20'), 403);
+    await db.projectMember.updateMany({ where: { employeeId: foreman.id, projectId: site.id }, data: { endDate: null } });
+    // Overtime the Project Manager raised before the person led a site stays correctable on its own route.
+    const before = await call('', pm, overtime(worker.id, site.id, '2026-03-10'));
+    await decide(before.id, hr, 1); await decide(before.id, manager, 2);
+    const workerUser = await db.user.findFirstOrThrow({ where: { employeeId: worker.id }, select: { userRoles: { select: { roleId: true } } } });
+    const granted = await db.permission.findMany({ where: { permissionCode: { in: ['hr.request.view', 'hr.request.self', 'hr.request.foreman'] } } });
+    await db.rolePermission.createMany({ data: granted.map(p => ({ roleId: workerUser.userRoles[0]!.roleId, permissionId: p.id })) });
+    await call('', pm, leave(worker.id, site.id, '2026-03-10', { kind: 'OVERTIME', leaveType: null, days: [{ workDate: '2026-03-10', requestedOvertimeMinutes: 60 }], requestId: before.id, expectedVersion: 1, operation: 'CORRECTION' }));
+    await decide(before.id, hr, 1, 'APPROVE', { expectedVersion: 2 }); await decide(before.id, manager, 2, 'APPROVE', { expectedVersion: 2 });
+    await call('', pm, overtime(worker.id, site.id, '2026-03-11'), 403);
+    await db.rolePermission.deleteMany({ where: { roleId: workerUser.userRoles[0]!.roleId } });
     // HR's own requests go to the manager alone; a site leader above foreman sends leave to HR, then the manager.
     const hrOwn = await call('', hr, leave(hr.id, null, '2026-01-09')), hrLate = await call('', hr, overtime(hr.id, null, '2026-01-12'));
     await decide(hrOwn.id, hr, 1, 'APPROVE', {}, 404);
@@ -122,6 +152,16 @@ test('leave and overtime follow the confirmed approval routes', async () => {
     await decide(top.id, manager, 1, 'APPROVE', {}, 404); await decide(top.id, hr, 1, 'APPROVE', {}, 404); await decide(top.id, finance, 1);
     assert.deepEqual([(await seen(pm, leadLate.id)).state, (await seen(manager, top.id)).state], ['APPROVED', 'APPROVED']);
     assert.equal((await call('', manager, overtime(manager.id, null, '2026-01-15'), 403)).code, 'HR_REQUEST_ROUTE_UNDECIDED');
+
+    // Reading follows the route and the Project a person holds today, not who once touched the request.
+    const ids = async (who: Actor) => ((await call('', who)).items.map((x: any) => x.id) as string[]).sort(), managerSees = await ids(manager);
+    assert.deepEqual([sent.id, own.id, extra.id].map(id => managerSees.includes(id)), [false, true, true]);
+    const membership = (employeeId: string | { in: string[] }, endDate: Date | null) => db.projectMember.updateMany({ where: { projectId: site.id, employeeId }, data: { endDate } });
+    await membership(worker.id, new Date('2026-01-31'));
+    assert.deepEqual((await call('', store)).people.find((p: any) => p.id === worker.id).options.map((o: any) => o.projectName.slice(-15)), [' (\u2192 2026-01-31)']);
+    await membership({ in: [store.id, foreman.id, pm.id] }, new Date('2026-01-31'));
+    assert.deepEqual([await ids(store), await ids(foreman), await ids(pm)], [[stock.id], [own.id, own2.id].sort(), [lead.id, leadLate.id].sort()]);
+    await membership({ in: [worker.id, store.id, foreman.id, pm.id] }, null);
 
     // Balances: own for everyone, all for HR only. Two half-days each count; waiting and rejected leave is not deducted.
     const balances = async (who: Actor, year = 2026) => (await call('/balances?year=' + year, who)).people as any[], left = (row: any) => row.balances?.map((b: any) => [b.kind, b.halfDays, b.usedHalfDays, b.remainingHalfDays]);

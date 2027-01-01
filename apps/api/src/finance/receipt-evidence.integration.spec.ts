@@ -40,7 +40,7 @@ test('ACC16.5 a customer receipt is complete only with every paper the Owner sel
     };
     const pay = 'finance.payment.', bills = 'finance.supplier_invoice.';
     const sales = 'finance.client_invoice.';
-    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', sales + 'view', sales + 'edit', sales + 'create', sales + 'submit'], a.id);
+    const porn = await actor('ACCOUNTING', [pay + 'view', pay + 'create', pay + 'edit', pay + 'submit', pay + 'cancel', bills + 'view', bills + 'create', bills + 'edit', bills + 'submit', sales + 'view', sales + 'edit', sales + 'create', sales + 'submit', 'documents.document.view', 'documents.document.archive'], a.id);
     const nancy = await actor('APPROVER', [pay + 'view', pay + 'approve', pay + 'cancel', bills + 'view', bills + 'approve', sales + 'view', sales + 'approve'], a.id);
     const outsider = await actor('OUTSIDER', [pay + 'view', pay + 'submit', bills + 'view', bills + 'edit'], b.id), nobody = await actor('NOBODY', ['finance.ap.view'], a.id);
     type Actor = typeof porn;
@@ -95,6 +95,48 @@ test('ACC16.5 a customer receipt is complete only with every paper the Owner sel
     const race = await accept(await receive('10.00')), attempts = await Promise.all([1, 2].map(() => fetch(base + '/finance/receipt-evidence/' + race + '/save', { method: 'POST', headers: { 'content-type': 'application/json', cookie: 'erp_session=' + porn.issued.sessionToken, 'x-csrf-token': porn.issued.csrfToken }, body: JSON.stringify({ requestKey: randomUUID(), expectedVersion: 0, ...plain }) })));
     assert.deepEqual(attempts.map(row => row.status).sort(), [201, 409]); await payments.cancel({ auth: nancy.auth }, race, randomUUID(), 'Synthetic'); await send(race, 'save', porn, 1, plain, 409); assert.deepEqual([(await read(race)).cancelled, (await read(race)).actions, (await list()).items.map((row: any) => row.id)], [true, [], [loose]]);
     const kept = await db.payment.findUniqueOrThrow({ where: { id: one }, include: { clientAllocations: true } }); assert.deepEqual([kept.state, kept.amount.toFixed(2), kept.clientAllocations[0]!.allocatedAmount.toFixed(2)], ['APPROVED', '1000.00', '1000.00']);
+    // F7-05: a completed receipt says so when a paper it relies on is archived, detached or changed.
+    const books = await actor('BOOKKEEPER', [bills + 'view', sales + 'view', pay + 'view', 'finance.bank_reconciliation.view', 'documents.document.view', 'projects.access_all'], a.id);
+    const gap = async () => (await call('accountant-file?month=2026-01', books)).gaps.find((row: any) => row.key === 'receipt-evidence')?.count ?? 0;
+    const full = await accept(await receive('1000.00')); await tax(full, true);
+    const [slip, ours] = await papers(full, 'PAYMENT_EVIDENCE', 'COMPANY_RECEIPT') as [{ kind: string; documentId: string }, { kind: string; documentId: string }];
+    await send(full, 'complete', porn, 0, { ...plain, evidence: [slip, ours] });
+    const before = await gap(), missing = async () => { const row = await read(full); return [row.state, row.missing, (await list()).items.some((item: any) => item.id === full), await gap() - before]; };
+    const complete = ['COMPLETE', [], false, 0], lacks = (key: string) => ['COMPLETE', [key], true, 1];
+    const filing = async (id: string, action: string) => { const response = await fetch(base + '/documents/projects/' + a.id + '/' + id + '/' + action, { method: 'POST', headers: { cookie: 'erp_session=' + porn.issued.sessionToken, 'x-csrf-token': porn.issued.csrfToken } }); assert.ok(response.ok, action + ' ' + response.status); };
+    assert.deepEqual(await missing(), complete);
+    await filing(ours.documentId, 'archive'); assert.deepEqual(await missing(), lacks('COMPANY_RECEIPT'));
+    assert.deepEqual((await read(full)).evidence.map((row: any) => row.current), [true, false]);
+    await filing(ours.documentId, 'reactivate'); assert.deepEqual(await missing(), complete);
+    const link = await db.documentLink.findFirstOrThrow({ where: { documentId: slip.documentId, entityType: 'PAYMENT' } });
+    await db.documentLink.delete({ where: { id: link.id } }); assert.deepEqual(await missing(), lacks('PAYMENT_EVIDENCE'));
+    await db.documentLink.create({ data: link }); assert.deepEqual(await missing(), complete);
+    const sum = (await db.document.findUniqueOrThrow({ where: { id: slip.documentId } })).checksum;
+    await db.document.update({ where: { id: slip.documentId }, data: { checksum: '0'.repeat(64) } }); assert.deepEqual(await missing(), lacks('PAYMENT_EVIDENCE'));
+    await db.document.update({ where: { id: slip.documentId }, data: { checksum: sum } });
+    const certificate = (await call('tax-records/wht-received/' + full, porn)).events.at(-1).evidence[0].documentId;
+    await filing(certificate, 'archive'); assert.deepEqual(await missing(), lacks('WHT_CERTIFICATE'));
+    assert.equal((await read(full)).events.length, 1);
+    await send(full, 'reopen', porn, 1, { note: 'Certificate archived' });
+    assert.equal((await send(full, 'complete', porn, 2, { ...plain, evidence: [slip, ours] }, 409)).detail, 'Still missing: WHT_CERTIFICATE.');
+    await call('tax-records/wht-received/' + full + '/correct', porn, { requestKey: randomUUID(), expectedVersion: 1, note: 'New certificate', applies: true, documentNumber: 'C-10', documentDate: '2026-01-25', reportMonth: '2026-01', lines: [{ incomeType: 'Service', base: '400', tax: '12' }], evidence: await papers(full, 'WHT_CERTIFICATE') });
+    await send(full, 'complete', porn, 2, { ...plain, evidence: [slip, ours] }); assert.deepEqual(await missing(), complete);
+
+    // F7-03: without document access the figures stay visible, but no paper is named, chosen or dropped.
+    const blind = await actor('NODOCS', [pay + 'view', pay + 'submit'], a.id);
+    const noTrace = (row: unknown) => { const text = JSON.stringify(row); for (const id of [slip.documentId, ours.documentId, 'paper.pdf']) assert.ok(!text.includes(id), id); };
+    const seen = await read(full, blind); noTrace(seen); assert.deepEqual([seen.evidence, seen.state, seen.missing], [[], 'COMPLETE', []]);
+    await send(full, 'reopen', blind, 3, { note: 'Synthetic' });
+    for (const evidence of [[], [slip, ours]]) noTrace(await send(full, 'save', blind, 4, { ...plain, evidence }, 403));
+    const revoked = await actor('REVOKED', [pay + 'view', pay + 'submit', 'documents.document.view'], a.id);
+    const request = { requestKey: randomUUID(), expectedVersion: 4, ...plain, evidence: [slip, ours] }, address = 'receipt-evidence/' + full + '/save';
+    assert.equal((await call(address, revoked, request)).evidence.length, 2);
+    await db.rolePermission.deleteMany({ where: { roleId: revoked.role.id, permission: { permissionCode: 'documents.document.view' } } });
+    noTrace(await call(address, revoked, request));
+    const boq = await db.boq.create({ data: { companyId: company.id, projectId: a.id } });
+    await db.documentLink.create({ data: { documentId: ours.documentId, entityType: 'BOQ', entityId: boq.id, linkedByUserId: porn.user.id } });
+    const restricted = await read(full); assert.deepEqual(restricted.evidence.map((row: any) => row.documentId), [slip.documentId]);
+    await send(full, 'save', porn, 5, { ...plain, evidence: [slip, ours] }, 422);
     console.log('RECEIPT_EVIDENCE_NATIVE_PASS');
   } finally { await app.close(); }
 });

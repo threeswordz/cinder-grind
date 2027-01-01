@@ -7,7 +7,7 @@ import { actionLabel, bankActions, baht, lateChoices, pastedLines, satang, saveB
 import { requestKeys } from './payment-cheque-policy';
 
 type Person = { id: string; displayName: string };
-type Payment = { id: string; paymentNumber: string; paymentDate: string; paymentDirection: Direction; amount: string; paymentMethod: string | null; reference: string | null; state: string; project: { projectCode: string };
+type Payment = { id: string; paymentNumber: string; paymentDate: string; paymentDirection: Direction; amount: string; paymentMethod: string | null; reference: string | null; state: string; changedSinceCheck?: boolean; project: { projectCode: string };
   supplier: { supplierName: string } | null; customer: { customerName: string } | null; subcontractor: { subcontractorName: string } | null };
 type Summary = { id: string; bankName: string; accountNumber: string; month: string; openingBalance: string; closingBalance: string; state: BankState; version: number; preparedBy: Person; checkedBy: Person | null };
 type Due = { bankName: string; accountNumber: string; month: string; dueOn: string; openingBalance: string };
@@ -103,7 +103,7 @@ function Month({ row, user, busy, send, close }: { row: Detail; user: User; busy
         </TextField>
         <TextField label={'Explanation for line ' + (i + 1)} helperText="For items not listed above, such as bank fees or interest." value={line.explanation} disabled={busy || line.paymentIds.length > 0} onChange={event => update(i, { explanation: event.target.value })} />
         <Button size="small" color="error" sx={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => change(lines.filter((_, at) => at !== i))}>Remove line {i + 1}</Button>
-      </> : <>{line.paymentIds.map(id => <Typography key={id} variant="body2">{paymentText(payments.get(id)!)}{payments.get(id)!.state === 'APPROVED' ? '' : ' · payment no longer valid'}</Typography>)}{line.explanation ? <Typography variant="body2">Explained: {line.explanation}</Typography> : null}
+      </> : <>{line.paymentIds.map(id => <Typography key={id} variant="body2">{paymentText(payments.get(id)!)}{payments.get(id)!.state !== 'APPROVED' ? ' · payment no longer valid' : payments.get(id)!.changedSinceCheck ? ' · changed after this month was checked' : ''}</Typography>)}{line.explanation ? <Typography variant="body2">Explained: {line.explanation}</Typography> : null}
         {row.lines[i]?.latePayments.map(item => <Typography key={item.payment.id} variant="body2">Recorded later: {paymentText(item.payment)}{item.payment.state === 'APPROVED' ? '' : ' · payment no longer valid'} · {item.note} ({item.linkedBy.displayName})</Typography>)}
         <LinkLate row={row} index={i} busy={busy} send={send} /></>}
     </Stack></CardContent></Card>)}

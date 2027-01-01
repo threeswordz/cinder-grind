@@ -72,10 +72,10 @@ export class LedgerEntryService {
       return this.rule(tx, companyId, id);
     });
   }
-  /** A rule may not start before a movement that already used the older one, or the ledger would disagree with its own rules. */
+  /** A rule may not take over a movement that already used an older one, or the ledger would disagree with its own rules. */
   private async openDates(tx: Tx, companyId: string, kind: string, effectiveFrom: Date) {
     if (await tx.ledgerEntryRule.count({ where: { companyId, kind, effectiveFrom, state: 'APPROVED' } })) conflict('LEDGER_RULE_EXISTS', 'An approved rule for this kind already starts on this date.');
-    const used = await tx.ledgerEntry.findFirst({ where: { companyId, kind, live: true, occurredOn: { gte: effectiveFrom } }, orderBy: { occurredOn: 'desc' }, select: { occurredOn: true } });
+    const used = await tx.ledgerEntry.findFirst({ where: { companyId, kind, live: true, occurredOn: { gte: effectiveFrom }, rule: { effectiveFrom: { lt: effectiveFrom } } }, orderBy: { occurredOn: 'desc' }, select: { occurredOn: true } });
     if (used) conflict('LEDGER_RULE_TOO_EARLY', 'Entries up to ' + day(used.occurredOn) + ' already use the older rule. Start this one later.');
   }
   private async rule(tx: Tx, companyId: string, id: string) {

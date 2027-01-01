@@ -29,7 +29,8 @@ const STORE_GRANTS = [
   ...actions('stock_count', 'view', 'create', 'edit', 'submit'),
 ];
 const MANAGER_GRANTS = [
-  'projects.project.view', 'projects.team.view', ...actions('receipt', 'reverse'),
+  // Owner decision D15: the synthetic Project Manager holds the separate cover permission.
+  'projects.project.view', 'projects.team.view', 'projects.team.store_cover', ...actions('receipt', 'reverse'),
   ...actions('issue', 'view', 'approve', 'reverse'), ...actions('return', 'view', 'approve', 'reverse'),
   ...actions('transfer', 'view', 'approve', 'reverse', 'configure', 'receipt_view'),
   ...actions('stock_count', 'view', 'approve'),

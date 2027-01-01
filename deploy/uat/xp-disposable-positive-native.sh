@@ -133,7 +133,7 @@ CREATE ROLE xp_fixture_reader LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROL
 GRANT CONNECT ON DATABASE "$database" TO xp_fixture_reader;
 GRANT USAGE ON SCHEMA public TO xp_fixture_reader;
 GRANT SELECT ON public.companies, public.users, public.user_sessions, public.roles, public.user_roles, public.role_permissions, public.permissions, public.employees, public.projects, public.project_members, public.purchase_orders, public.purchase_order_lines, public.purchase_request_lines, public.purchase_requests, public.rfqs, public.supplier_quotations, public.approval_instances, public.goods_receipts, public.goods_receipt_items TO xp_fixture_reader;
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid) TO xp_fixture_reader;
+GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),public.xp_session_effective_expiry(uuid,uuid,uuid) TO xp_fixture_reader;
 SQL
 export XP_TEST_READER_DATABASE_URL="postgresql://xp_fixture_reader:$reader_password@127.0.0.1:$port/$database?schema=public"
 unset reader_password
@@ -156,7 +156,7 @@ GRANT UPDATE(updated_at) ON public.purchase_orders,public.documents TO xp_fixtur
 GRANT UPDATE(status,version) ON public.xp_delivery_roots TO xp_fixture_check_writer;
 GRANT UPDATE(status,version,checked_by_user_id,checked_at,check_note,updated_at) ON public.receiving_deliveries TO xp_fixture_check_writer;
 GRANT INSERT ON public.xp_root_checks,public.xp_child_verified_bindings,public.receiving_delivery_events,public.audit_logs TO xp_fixture_check_writer;
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text) TO xp_fixture_check_writer;
+GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),public.xp_session_effective_expiry(uuid,uuid,uuid),xp_check_private.record_signed(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[],uuid,bigint,bigint,text) TO xp_fixture_check_writer;
 INSERT INTO xp_check_private.signing_keys(key_id,target_id,writer_role,key_bytes,active) VALUES ('$XP_CHECK_KEY_ID','$XP_CHECK_TARGET_ID','xp_fixture_check_writer',decode('$key_hex','hex'),true);
 SQL
   export XP_TEST_WRITER_DATABASE_URL="postgresql://xp_fixture_check_writer:$writer_password@127.0.0.1:$port/$database?schema=public"

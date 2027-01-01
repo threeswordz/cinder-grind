@@ -10,6 +10,8 @@ GRANT EXECUTE ON FUNCTION
   public.xp_authority_epoch_advance(uuid),
   public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)
 TO :"runtime_login";
+GRANT EXECUTE ON FUNCTION public.xp_session_effective_expiry(uuid,uuid,uuid) TO :"runtime_login";
+GRANT EXECUTE ON FUNCTION public.xp_access_cutoff_bind(uuid,uuid,uuid) TO :"runtime_login";
 GRANT INSERT ON
   public.activities, public.activity_dependencies, public.activity_progress,
   public.activity_types, public.approval_actions, public.approval_instances,

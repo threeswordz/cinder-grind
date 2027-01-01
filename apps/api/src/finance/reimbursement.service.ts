@@ -3,6 +3,8 @@ import { Prisma } from '@prisma/client';
 
 import { AuditService } from '../audit/audit.service';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { DocumentsService } from '../documents/documents.service';
+import { visibleEvidenceEvents } from './finance-evidence-access';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
 import { person, projectEvidence, stepConflict as conflict, stepDenied as denied, stepDigest, stepMissing, withinStep, type StepContext, type StepTx as Tx, type StoredEvidence } from './finance-step';
@@ -12,23 +14,29 @@ import { reimbursementActions, type ReimbursementAction, type ReimbursementComma
 type Auth = AuthenticatedUserContext;
 const right = (name: string) => 'finance.reimbursement.' + name, view = right('view');
 const has = (auth: Auth, name: string) => auth.permissions.includes(right(name));
+/** Colleagues' claims are visible only to the people who handle them. */
+export const seesColleagueClaims = (auth: Auth) => ['review', 'approve', 'pay'].some(name => has(auth, name));
 const include = { claimant: person, reviewedBy: person, approvedBy: person,
   events: { orderBy: { version: 'asc' }, select: { id: true, action: true, note: true, evidence: true, recordedAt: true, actor: person } } } satisfies Prisma.EmployeeReimbursementInclude;
 const stale = () => conflict('REIMBURSEMENT_RECEIPT_USED', 'This receipt is already used in another reimbursement or petty cash claim.');
 
 @Injectable()
 export class ReimbursementService {
-  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService) {}
+  constructor(private readonly prisma: PrismaService, private readonly access: ProjectAccessService, private readonly audit: AuditService, private readonly documents: DocumentsService) {}
 
-  // Colleagues' claims are visible only to the people who handle them.
   private scope(auth: Auth) {
-    return { companyId: auth.companyId, ...(['review', 'approve', 'pay'].some(name => has(auth, name)) ? {} : { claimantUserId: auth.userId }) };
+    return { companyId: auth.companyId, ...(seesColleagueClaims(auth) ? {} : { claimantUserId: auth.userId }) };
   }
+  private async visible(tx: Tx, auth: Auth, row: Prisma.EmployeeReimbursementGetPayload<{ include: typeof include }>) {
+    const events = await visibleEvidenceEvents(this.documents, tx, auth, row.projectId, { entityType: 'PROJECT', entityId: row.projectId }, row.events);
+    return { ...row, events, receiptChecksum: events.some(event => event.evidence.some(paper => paper !== null && typeof paper === 'object' && !Array.isArray(paper) && paper.checksum === row.receiptChecksum)) ? row.receiptChecksum : null };
+  }
+
   private async find(tx: Tx, auth: Auth, id: string) {
     const row = await tx.employeeReimbursement.findFirst({ where: { id, ...this.scope(auth) }, include });
     if (!row) return stepMissing('REIMBURSEMENT_NOT_FOUND');
     await this.access.assertAccess(auth, row.projectId, tx);
-    return row;
+    return this.visible(tx, auth, row);
   }
   private async replayed(tx: Tx, auth: Auth, requestKey: string, bodyDigest: string) {
     const event = await tx.employeeReimbursementEvent.findUnique({ where: { companyId_actorUserId_requestKey: { companyId: auth.companyId, actorUserId: auth.userId, requestKey } } });
@@ -44,7 +52,7 @@ export class ReimbursementService {
   async list(auth: Auth, projectId: string) {
     return withinStep(this.prisma, auth, [view], async (tx, live) => {
       await this.access.assertAccess(live, projectId, tx);
-      return tx.employeeReimbursement.findMany({ where: { ...this.scope(live), projectId }, include, orderBy: { createdAt: 'desc' }, take: 200 });
+      return Promise.all((await tx.employeeReimbursement.findMany({ where: { ...this.scope(live), projectId }, include, orderBy: { createdAt: 'desc' }, take: 200 })).map(row => this.visible(tx, live, row)));
     });
   }
 
@@ -54,7 +62,7 @@ export class ReimbursementService {
       const prior = await this.replayed(tx, auth, input.requestKey, bodyDigest);
       if (prior) return prior;
       await this.access.assertAccess(auth, projectId, tx);
-      const evidence = await projectEvidence(tx, auth.companyId, projectId, input.evidence), receiptChecksum = evidence.find(row => row.kind === 'RECEIPT')!.checksum;
+      const evidence = await projectEvidence(this.documents, tx, auth, projectId, input.evidence), receiptChecksum = evidence.find(row => row.kind === 'RECEIPT')!.checksum;
       const used = await tx.$queryRaw<unknown[]>`
         SELECT 1 FROM employee_reimbursements r WHERE r.company_id=${auth.companyId}::uuid AND r.receipt_checksum=${receiptChecksum} AND r.state NOT IN ('REJECTED','CANCELLED')
         UNION ALL SELECT 1 FROM petty_cash_events e JOIN petty_cash_requests q ON q.id=e.request_id WHERE e.company_id=${auth.companyId}::uuid AND q.state NOT IN ('REJECTED','CANCELLED')
@@ -83,10 +91,12 @@ export class ReimbursementService {
       }
       if (['CANCEL', 'RECEIVE'].includes(action) && !own) denied('REIMBURSEMENT_CLAIMANT_ONLY', 'Only the claimant can do this.');
       if (['REVIEW', 'APPROVE', 'REJECT'].includes(action) && own) denied('REIMBURSEMENT_SELF_DECISION', 'Someone else must decide your own claim.');
+      // Owner decision D5: whatever else the claimant may do, someone else records the money paid to them.
+      if (action === 'PAY' && own) denied('REIMBURSEMENT_SELF_PAYMENT', 'Someone else must record the payment of your own claim.');
       if (action === 'APPROVE' && row.reviewedBy?.id === auth.userId) denied('REIMBURSEMENT_SELF_DECISION', 'Someone other than the reviewer must approve this claim.');
       if (action === 'REJECT' && !has(auth, checking ? 'review' : 'approve')) denied('PERMISSION_DENIED', 'You cannot reject this claim at this step.');
       if (action === 'PAY' && input.date! < row.spentOn) invalid('date', 'Cannot be before the expense.');
-      const evidence = await projectEvidence(tx, auth.companyId, row.projectId, input.evidence);
+      const evidence = await projectEvidence(this.documents, tx, auth, row.projectId, input.evidence);
       const next = await tx.employeeReimbursement.update({ where: { id }, data: { state: rule.to, version: { increment: 1 },
         ...(action === 'REVIEW' ? { reviewedByUserId: auth.userId } : {}), ...(action === 'APPROVE' ? { approvedByUserId: auth.userId } : {}),
         ...(action === 'REJECT' || action === 'CANCEL' ? { closeReason: input.reason } : {}),

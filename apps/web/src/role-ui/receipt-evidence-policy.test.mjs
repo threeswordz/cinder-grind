@@ -16,5 +16,5 @@ test('only the papers that apply are asked for and sent', () => {
 });
 test('a saved receipt opens with what was kept', () => {
   const details = { method: 'CHEQUE', receiptNumber: 'R', receiptDate: '2026-12-01', chequeNumber: '7', chequeClearedOn: null, deductions: [] };
-  const form = receiptForm(details, [{ kind: 'CHEQUE_COPY', documentId: 'c' }]); assert.deepEqual([form.deducted, form.chequeClearedOn, form.files], ['no', '', { CHEQUE_COPY: 'c' }]); assert.deepEqual(receiptBody(form, 1).deductions, []);
+  const form = receiptForm(details, [{ kind: 'CHEQUE_COPY', documentId: 'c' }, { kind: 'COMPANY_RECEIPT', documentId: 'archived', current: false }]); assert.deepEqual([form.deducted, form.chequeClearedOn, form.files], ['no', '', { CHEQUE_COPY: 'c' }]); assert.deepEqual(receiptBody(form, 1).deductions, []);
 });

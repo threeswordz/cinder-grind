@@ -647,6 +647,15 @@ test('disposable XP HTTP covers draft, revision and physical receiving through s
       try{await runSigned(jai,childId,command,'deny');}
       finally{await db.$executeRaw`REVOKE UPDATE (display_name) ON public.users FROM xp_fixture_check_writer`;}
      }
+     // Departure cutoff: the right token and CSRF cannot sign once the confirmed end has passed, although the
+     // stored session expiry was never shortened (the owner fixture writes no session row).
+     const leaving=await db.hrDeparture.create({data:{id:randomUUID(),companyId:company.id,employeeId:jai.employee.id,
+      endsAt:new Date(Date.now()-1000),reason:'Synthetic departure',makerUserId:pm.user.id}});
+     await db.hrDeparture.update({where:{id:leaving.id},data:{accessAt:new Date(),accessByUserId:store.user.id,version:2}});
+     assert.ok(await db.userSession.count({where:{userId:jai.user.id,revokedAt:null,expiresAt:{gt:new Date()}}}),'Raw late expiry remains');
+     await runSigned(jai,childId,command,'deny');
+     await db.hrDeparture.update({where:{id:leaving.id},data:{state:'CANCELLED',decidedByUserId:pm.user.id,decidedAt:new Date(),
+      note:'Synthetic cancellation',version:3}});
      assert.deepEqual(await snapshot(),before,'Denied signature must roll back root, proof, events and audit');
      await runSigned(jai,childId,command,'commit');
      const committed=await snapshot();

@@ -36,3 +36,11 @@ test('missing accountant figures stop the payroll instead of counting as zero',(
 test('fund totals add earlier balances and say when the opening balance is unknown',()=>{
  const r=run({fundBefore:{employee:'10',company:'20'}},{},{fundOpeningEmployee:'100',fundOpeningCompany:'200'});assert.deepEqual(r.fund,{employee:'260.00',company:'520.00',total:'780.00',complete:true});assert.equal(run().fund.complete,false);
 });
+test('amounts divide the salary last, so a half satang rounds up',()=>{
+ const r=run({},{time:[t('OT_WORKDAY',60)]},{baseRate:'30100'});assert.equal(line(r,'OT_WORKDAY'),'188.13');
+});
+test('time dated outside the employment stops the payroll',()=>{
+ const later=run({employedFrom:'2026-01-20'},{time:[t('ABSENT',480,'2026-01-18')]}),gone=run({employedThrough:'2026-01-25'},{time:[t('OT_WORKDAY',60,'2026-01-26')]});
+ for(const r of [later,gone])assert.ok(r.problems.includes('TIME_OUTSIDE_EMPLOYMENT'));
+ assert.ok(!run({employedFrom:'2026-01-20'},{time:[t('ABSENT',480)]}).problems.includes('TIME_OUTSIDE_EMPLOYMENT'));
+});

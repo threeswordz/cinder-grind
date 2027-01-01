@@ -14,7 +14,8 @@ export function claimActions(row: ClaimFacts, user: { id: string; permissions: r
   const checking = row.state === 'SUBMITTED' && row.needsReview, deciding = row.state === 'REVIEWED' || row.state === 'SUBMITTED' && !row.needsReview;
   if (checking && !own && can('review')) actions.push('review', 'reject');
   if (deciding && !own && can('approve')) actions.push(...(row.reviewedBy?.id === user.id ? [] : ['approve' as const]), 'reject');
-  if (row.state === 'APPROVED' && can('pay')) actions.push('pay');
+  // Owner decision D5: someone else records the money paid to the claimant.
+  if (row.state === 'APPROVED' && !own && can('pay')) actions.push('pay');
   if (row.state === 'PAID' && row.paymentMethod === 'TRANSFER') actions.push(...(own ? ['receive' as const] : []), ...(can('pay') ? ['fail' as const] : []));
   if (own && ['SUBMITTED', 'REVIEWED', 'APPROVED'].includes(row.state)) actions.push('cancel');
   return actions;

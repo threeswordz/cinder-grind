@@ -6,12 +6,15 @@ import {
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
 import { NumberSequenceService } from '../administration/number-sequence.service';
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
+import { effectiveSessionExpiry } from '../auth/departure-cutoff';
+import { currentRequest } from '../auth/request-actor';
 import { AuthenticatedUserContext } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import { ProjectAccessService } from '../projects/project-access.service';
@@ -29,6 +32,7 @@ import { verifiedBillingConfirmationIds } from './client-billing-selected-confir
 import { assertPaymentNotSent } from './payment-proof-contract';
 import { assertInvoiceNotHeld } from './supplier-invoice-hold-contract';
 import { eligibleClientReceiptTarget, receivableBasis, type ReceivableInvoice } from './client-billing-receivable-contract';
+import { lostRace } from './finance-step';
 
 type Db = Prisma.TransactionClient | PrismaService;
 const clientReceiptEvidence = {
@@ -331,63 +335,47 @@ export class PaymentService {
     projectId: string,
     input: PaymentDraftInput,
   ) {
-    await this.access.assertAccess(context.auth, projectId);
-    this.assertDirection(input.direction);
-    this.assertAmount(input.amount);
-    const payloadHash = this.payloadHash(projectId, input);
-    const existing = await this.prisma.payment.findFirst({
-      where: {
-        companyId: context.auth.companyId,
-        createdByUserId: context.auth.userId,
-        createKey: input.createKey,
-      },
-    });
-    if (existing) {
-      if (existing.createPayloadHash !== payloadHash) this.replayConflict();
-      return this.visible(context.auth, existing.id, this.prisma);
-    }
-
-    await this.ensureSequence(context.auth.companyId);
-    try {
-      return await this.prisma.$transaction(
-        (tx) => this.createWithin(tx, context, projectId, input),
-        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-      );
-    } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2002'
-      ) {
-        const raced = await this.prisma.payment.findFirst({
-          where: {
-            companyId: context.auth.companyId,
-            createdByUserId: context.auth.userId,
-            createKey: input.createKey,
-          },
-        });
-        if (raced) {
-          if (raced.createPayloadHash !== payloadHash) this.replayConflict();
-          return this.visible(context.auth, raced.id, this.prisma);
+    // Recheck all authority and perform the first-use seed, number allocation,
+    // payment and audit on the same cutoff-bound transaction.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await withXpAuthorityRead(this.prisma, context.auth, ({ tx, auth }) =>
+          this.createWithin(tx, { ...context, auth }, projectId, input));
+      } catch (error) {
+        // A simultaneous first use or same-key request may lose serialization.
+        // Retry from fresh authority, never resume the failed transaction.
+        const retry = lostRace(error) || error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+        // A retry can encounter the confirmed departure cutoff before live
+        // authority is resolved. Preserve the HTTP invalid-session contract,
+        // without converting an ordinary permission denial into a session error.
+        const actor = currentRequest()?.actor;
+        const denied = error instanceof ForbiddenException &&
+          (error.getResponse() as { code?: string }).code === 'XP_AUTHORITY_DENIED';
+        if ((denied || (retry && attempt >= 3)) && actor?.companyId === context.auth.companyId &&
+          actor.userId === context.auth.userId && actor.sessionId === context.auth.sessionId) {
+          await this.prisma.$transaction(async tx => {
+            await tx.$queryRaw`SELECT public.xp_authority_epoch_shared(${actor.companyId}::uuid)`;
+            const expiry = await effectiveSessionExpiry(tx, actor.companyId, actor.userId, actor.sessionId);
+            if (!expiry || expiry.getTime() <= Date.now()) {
+              throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
+            }
+          }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         }
+        if (!retry) throw error;
+        if (attempt >= 3) throw new ConflictException({ code: 'PAYMENT_CREATE_RETRY', detail: 'Another change happened at the same time. Reload and retry the same request.' });
       }
-      throw error;
     }
   }
 
-  /** Creates one draft inside the caller's transaction. Call ensureSequence first. */
+  /** Creates one draft, including its sequence, inside the caller's authorized transaction. */
   async createWithin(tx: Prisma.TransactionClient, context: AuditContext, projectId: string, input: PaymentDraftInput) {
+    if (!['finance.payment.view', 'finance.payment.create'].every(code => context.auth.permissions.includes(code))) {
+      throw new ForbiddenException({ code: 'PERMISSION_DENIED' });
+    }
+    this.assertDirection(input.direction);
+    this.assertAmount(input.amount);
     const payloadHash = this.payloadHash(projectId, input);
     await this.access.assertAccess(context.auth, projectId, tx);
-    const company = await tx.company.findUniqueOrThrow({
-      where: { id: context.auth.companyId },
-      select: { baseCurrencyCode: true },
-    });
-    await this.assertCounterparty(
-      tx,
-      context.auth.companyId,
-      projectId,
-      input,
-    );
     const raced = await tx.payment.findFirst({
       where: {
         companyId: context.auth.companyId,
@@ -400,6 +388,17 @@ export class PaymentService {
       return this.visible(context.auth, raced.id, tx);
     }
 
+    const company = await tx.company.findUniqueOrThrow({
+      where: { id: context.auth.companyId },
+      select: { baseCurrencyCode: true },
+    });
+    await this.assertCounterparty(
+      tx,
+      context.auth.companyId,
+      projectId,
+      input,
+    );
+    await this.ensureSequence(tx, context.auth.companyId);
     const paymentNumber = await this.numbers.next(
       context.auth.companyId,
       'PAYMENT',
@@ -444,7 +443,12 @@ export class PaymentService {
       },
       tx,
     );
-    return this.visible(context.auth, row.id, tx);
+    const result = await this.visible(context.auth, row.id, tx);
+    const expiry = await effectiveSessionExpiry(tx, context.auth.companyId, context.auth.userId, context.auth.sessionId);
+    if (!expiry || expiry.getTime() <= Date.now()) {
+      throw new UnauthorizedException({ code: 'INVALID_SESSION', detail: 'The session is invalid or has expired.' });
+    }
+    return result;
   }
 
   // Atomic equivalent of creating a draft and allocating its entire amount.
@@ -1102,6 +1106,8 @@ export class PaymentService {
             });
             await assertPaymentTiming(approvalTx, locked, comment);
             await this.assertAllAllocationsValid(approvalTx, locked);
+            // A deposit can be paid after this Payment was sent for approval.
+            await this.assertDepositDeducted(approvalTx, locked, 'Reject this payment, deduct the deposit in Supplier Deposits, then raise a payment for the rest.');
             const decision = await this.retainedDecisionEvidence(
               approvalTx,
               current.approvalInstanceId!,
@@ -1234,7 +1240,10 @@ export class PaymentService {
         return this.visible(context.auth, paymentId, tx);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-    );
+    ).catch((error: unknown) => {
+      if (lostRace(error)) throw new ConflictException({ code: 'PAYMENT_CANCEL_RETRY', detail: 'Another change happened at the same time, so nothing was cancelled. Reload and retry the same request.' });
+      throw error;
+    });
   }
 
   /** Caller must already hold the Payment row lock and have checked its scope. */
@@ -1263,7 +1272,9 @@ export class PaymentService {
       throw new ConflictException({ code: 'PAYMENT_LIVE_CHEQUE_EXISTS',
         detail: 'This payment has an active or cleared cheque. Record the cheque as returned or cancelled instead.' });
     }
-    if (await tx.ledgerEntry.count({ where: { companyId: context.auth.companyId, sourceId: paymentId, kind: { in: ['DEPOSIT_PAID', 'SUBCONTRACTOR_PAID'] }, journalId: { not: null } } })) {
+    const deductions = await tx.supplierAdvanceEvent.findMany({ where: { companyId: context.auth.companyId, advance: { paymentId } }, select: { id: true } });
+    if (await tx.ledgerEntry.count({ where: { companyId: context.auth.companyId, journalId: { not: null }, OR: [{ sourceId: paymentId, kind: { in: ['DEPOSIT_PAID', 'SUBCONTRACTOR_PAID'] } },
+      { sourceId: { in: deductions.map(row => row.id) }, kind: { in: ['DEPOSIT_DEDUCTED', 'DEPOSIT_REFUNDED'] } }] } })) {
       throw new ConflictException({ code: 'PAYMENT_IN_LEDGER', detail: 'This payment is already in the accounts, so it cannot be cancelled here.' });
     }
     const now = new Date();
@@ -1296,8 +1307,18 @@ export class PaymentService {
       detail: 'This payment is an agreed instalment. Its amount and bill are fixed by the approved plan.' });
   }
 
+  // Owner rule ACC03.3: a bill on hold is not paid. Call while holding the Payment row lock.
+  async assertNoInvoiceHeld(tx: Prisma.TransactionClient, companyId: string, paymentId: string) {
+    const bills = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id::text AS id FROM supplier_invoices WHERE company_id=${companyId}::uuid
+        AND id IN (SELECT supplier_invoice_id FROM supplier_payment_allocations WHERE payment_id=${paymentId}::uuid)
+      ORDER BY id FOR UPDATE`;
+    for (const bill of bills) await assertInvoiceNotHeld(tx, companyId, bill.id);
+  }
+
   // Owner rule ACC10: this kind of deposit is deducted on the first settlement.
-  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null }) {
+  private async assertDepositDeducted(tx: Prisma.TransactionClient, payment: { id: string; companyId: string; projectId: string; supplierId: string | null },
+    remedy = 'Deduct it in Supplier Deposits, then pay the rest.') {
     if (!payment.supplierId) return;
     const due = await tx.$queryRaw<Array<{ id: string }>>`
       SELECT a.id FROM supplier_advances a JOIN payments p ON p.id=a.payment_id AND p.state='APPROVED'
@@ -1308,7 +1329,7 @@ export class PaymentService {
           WHERE i.supplier_invoice_id=n.supplier_invoice_id AND l.purchase_order_id=a.purchase_order_id)))
       LIMIT 1`;
     if (due.length) throw new ConflictException({ code: 'PAYMENT_DEPOSIT_NOT_DEDUCTED',
-      detail: 'This supplier still holds a deposit that must be deducted first. Deduct it in Supplier Deposits, then pay the rest.' });
+      detail: 'This supplier still holds a deposit that must be deducted first. ' + remedy });
   }
 
   // Owner rule ACC11.2: while an approved plan is live, its bill is paid by its agreed instalments.
@@ -1863,8 +1884,8 @@ export class PaymentService {
       .digest('hex');
   }
 
-  async ensureSequence(companyId: string) {
-    await this.prisma.numberSequence.createMany({
+  private async ensureSequence(tx: Prisma.TransactionClient, companyId: string) {
+    await tx.numberSequence.createMany({
       data: [
         {
           companyId,

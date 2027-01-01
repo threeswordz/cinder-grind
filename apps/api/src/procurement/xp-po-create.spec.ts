@@ -24,6 +24,7 @@ function fixture(exact=false){
     rolePermissions:[{permission:{permissionCode:'procurement.po.create'}}]}}]};
  const tx={$queryRaw:async(parts:TemplateStringsArray)=>{
    if(parts.join('').includes('xp_authority_epoch_shared')){calls.push('fence');return [{epoch:1n}];}
+   if(parts.join('').includes('xp_session_effective_expiry'))return [{expiresAt:new Date(Date.now()+60000)}];
    calls.push('key');return [{acquired:true}];
   },userSession:{findUnique:async()=>{calls.push('session');return {revokedAt:null,expiresAt:new Date(Date.now()+60000),user};}},
   xpPoOperation:{findUnique:async()=>{calls.push('receipt');return {action:'CREATE_DRAFT',originSessionId:request.sessionId,bodyDigest:exact?digest:'wrong'};}},

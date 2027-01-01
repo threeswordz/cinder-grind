@@ -55,6 +55,10 @@ test('ACC15.1 borrowed money is approved and confirmed by someone else, stays pr
     assert.deepEqual((await call('borrowings/files', viewer)).map((row: any) => row.id), [paperId]); assert.deepEqual(await call('borrowings/files', foreign), []); await call('borrowings/files', stranger, undefined, 403);
     assert.equal(await db.documentLink.count({ where: { documentId: paperId } }), 0, 'the paper is in no Project');
 
+    // F6-06: a private paper cannot gain a Project link afterwards, so no generic document route ever reaches it.
+    const customer = await db.customer.create({ data: { companyId, customerCode: 'C' + tag, customerName: 'Synthetic customer' } }), project = await db.project.create({ data: { companyId, customerId: customer.id, projectCode: 'P' + tag, projectName: 'Synthetic project', contractValue: '1000.00', plannedStartDate: new Date('2026-01-01'), plannedCompletionDate: new Date('2026-12-31') } });
+    await assert.rejects(db.documentLink.create({ data: { documentId: paperId, entityType: 'PROJECT', entityId: project.id, linkedByUserId: clerk.user.id } }), /PRIVATE_FILE_NOT_LINKABLE/);
+
     // Access, input and safe retries.
     const form = async (extra = {}) => ({ requestKey: key(), lenderKind: 'DIRECTOR', lenderName: 'Synthetic director', agreementReference: 'LOAN-1', agreedOn: '2026-01-02', purpose: 'Working capital', principal: '1000.00', interestBearing: true, interestTerms: '5% a year as agreed', evidence: await proof('AGREEMENT'), ...extra });
     const first = await form({ evidence: agreement });
@@ -113,6 +117,8 @@ test('ACC15.1 borrowed money is approved and confirmed by someone else, stays pr
     const account = async (code: string, accountType: string) => (await db.glAccount.create({ data: { companyId, code, name: 'Synthetic ' + code, accountType } })).id, cash = await account('BANK', 'ASSET'), income = await account('SALES', 'REVENUE'), debt = await account('LOAN', 'LIABILITY');
     const january = await db.glPeriod.create({ data: { companyId, startDate: new Date('2026-01-01'), endDate: new Date('2026-01-31') } }), listed = async () => (await entry('periods/' + january.id, office)).movements.map((row: any) => [row.kind, row.amount, row.status]).sort();
     assert.deepEqual(await listed(), [['BORROWING_DIRECTOR_BANK', '600', 'HELD'], ['BORROWING_DIRECTOR_CASH', '100', 'HELD']]);
+    // F6-08: the accounts name the kind of lender. The lender and the agreement stay behind the borrowing right.
+    assert.doesNotMatch(JSON.stringify((await entry('periods/' + january.id, office)).movements), /LOAN-1|Synthetic director/);
     const rule = (kind: string, debitAccountId: string, creditAccountId: string) => ({ id: key(), kind, effectiveFrom: '2026-01-01', debitAccountId, creditAccountId, reference: 'Synthetic accountant letter' });
     await entry('rules', office, rule('BORROWING_DIRECTOR_BANK', cash, income), 422); await entry('rules', office, rule('BORROWING_DIRECTOR_BANK_BACK', income, cash), 422);
     const direct = { ...rule('BORROWING_DIRECTOR_BANK', cash, income), companyId, preparedByUserId: office.user.id }; await assert.rejects(db.ledgerEntryRule.create({ data: { ...direct, effectiveFrom: new Date('2026-01-01') } }), /BORROWING_NOT_A_DEBT_ACCOUNT/);
@@ -121,6 +127,9 @@ test('ACC15.1 borrowed money is approved and confirmed by someone else, stays pr
     assert.deepEqual((await listed()).map((row: any) => row[2]), ['POSTED', 'HELD']);
     const lines = await db.glJournalLine.findMany({ where: { journal: { companyId } }, select: { side: true, accountId: true, amountSatang: true } }); assert.deepEqual(lines.map(row => [row.side, row.accountId === debt ? 'debt' : 'bank', Number(row.amountSatang)]).sort(), [['CREDIT', 'debt', 60000], ['DEBIT', 'bank', 60000]]);
     loan = await step(loan, 'return', clerk, { receiptId: one, reason: 'Transfer reversed', evidence: await proof('RETURN_PROOF') });
+    // F6-01: money that goes back later does not rewrite the checked month.
+    const kept = await call('bank-reconciliations/' + statement.id, office);
+    assert.deepEqual([kept.unresolvedLines, kept.lines[0].matches.map((m: any) => [m.payment.state, m.payment.amount, m.payment.changedSinceCheck])], [[], [['APPROVED', '600', true]]]);
     const today = new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 7), current = await db.glPeriod.create({ data: { companyId, startDate: new Date(today + '-01'), endDate: new Date(Date.UTC(+today.slice(0, 4), +today.slice(5), 0)) } });
     assert.deepEqual((await entry('periods/' + current.id, office)).movements.map((row: any) => [row.kind, row.amount]), [['BORROWING_DIRECTOR_BANK_BACK', '600']], 'only money that was posted needs an entry when it goes back');
 

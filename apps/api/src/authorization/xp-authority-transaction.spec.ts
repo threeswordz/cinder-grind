@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { requestContext, setRequestActor } from '../auth/request-actor';
 import { PrismaService } from '../prisma/prisma.service';
 import { sha256Hex } from '../auth/crypto.util';
 import { revokeXpSecurityUsers, withXpAuthorityAdminWrite, withXpAuthorityRead, withXpCheckCredentials } from './xp-authority-transaction';
@@ -56,8 +57,14 @@ function fixture(fence: 'shared' | 'advance' = 'shared') {
   };
   let fenceError: Error | undefined;
   let epochRows: { epoch: bigint }[] = [{ epoch: 3n }];
+  // The database clock and the transaction's own time limit, for the commit deadline.
+  const clock = { left: undefined as number | undefined, armed: 0, elapsed: 5 }, limits: string[] = [];
   const tx = {
     $queryRaw: async (sql: TemplateStringsArray, cid: string) => {
+      // The database answers for the session expiry and departure cutoff; the fixture session has no departure.
+      if (sql.join('?').includes('xp_session_effective_expiry')) return [{ expiresAt: session.expiresAt }];
+      if (sql.join('?').includes('transaction_timestamp()')) return [{ left_ms: String(clock.left ?? Number(cid) - Date.now()), armed_ms: String(clock.armed), elapsed_ms: String(clock.elapsed) }];
+      if (sql.join('?').includes("set_config('transaction_timeout'")) { limits.push(sql.join('?').includes("'0'") ? '0' : cid); return []; }
       order.push('fence');
       assert.ok(sql.join('?').includes('xp_authority_epoch_' + fence));
       assert.equal(cid, request.companyId);
@@ -89,7 +96,7 @@ function fixture(fence: 'shared' | 'advance' = 'shared') {
     },
   } as unknown as PrismaService;
   return {
-    prisma, session, tx, order,
+    prisma, session, tx, order, clock, limits,
     failFence(error: Error) { fenceError = error; },
     omitEpoch() { epochRows = []; },
   };
@@ -292,4 +299,38 @@ test('isolated CHECK rejects wrong token, rotated CSRF, wrong Company, revoked o
   const f=fixture();
   await assert.rejects(withXpCheckCredentials(f.prisma,{...credentials,sessionToken:'invalid'},async()=>assert.fail('Malformed CHECK reached work')),{name:'ForbiddenException'});
   assert.deepEqual(f.order,[]);
+});
+
+test('a caller outside a request is bound as the last statement; its own request transaction binds instead', async () => {
+  const outside = fixture();
+  await withXpAuthorityRead(outside.prisma, request, async () => { assert.deepEqual(outside.limits, []); });
+  assert.equal(outside.limits.length, 1);
+  assert.ok(Number(outside.limits[0]) > 0 && Number(outside.limits[0]) <= 60_000);
+
+  const inRequest = (sessionId: string, run: () => Promise<unknown>) => new Promise<unknown>((resolve, reject) => requestContext(null, null, () => {
+    setRequestActor({ companyId: request.companyId, userId: request.userId, sessionId });
+    run().then(resolve, reject);
+  }));
+  const same = fixture();
+  await inRequest(request.sessionId, () => withXpAuthorityRead(same.prisma, request, async () => undefined));
+  assert.deepEqual(same.limits, []);
+  const other = fixture();
+  await inRequest('00000000-0000-0000-0000-000000000009', () => withXpAuthorityRead(other.prisma, request, async () => undefined));
+  assert.equal(other.limits.length, 1);
+});
+
+test('the commit deadline keeps a shorter limit, clears a running timer first, and refuses once passed', async () => {
+  const shorter = fixture();
+  Object.assign(shorter.clock, { armed: 1_500, elapsed: 400 });
+  await withXpAuthorityRead(shorter.prisma, request, async () => undefined);
+  assert.deepEqual(shorter.limits, ['0', '1100']);
+  const longer = fixture();
+  Object.assign(longer.clock, { left: 2_000, armed: 90_000 });
+  await withXpAuthorityRead(longer.prisma, request, async () => undefined);
+  assert.deepEqual(longer.limits, ['0', '2000']);
+  const passed = fixture();
+  passed.clock.left = 0;
+  await assert.rejects(withXpAuthorityRead(passed.prisma, request, async () => undefined), { name: 'ForbiddenException' });
+  assert.deepEqual(passed.order.at(-1), 'rollback');
+  assert.deepEqual(passed.limits, []);
 });

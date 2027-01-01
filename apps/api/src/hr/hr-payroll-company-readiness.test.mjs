@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle,createSyntheticCompanyRosterPayrollReadinessWorkflow as createRoster,createSyntheticCompanyAttendancePayrollReadinessWorkflow as createAttendance,createSyntheticCompanyPeriodPayrollReadinessWorkflow as createPeriod} from './dist/hr-payroll-canonical-source.js';
+import {createSyntheticCompanyPayrollReadinessWorkflow as create,createSyntheticPayrollReadinessWorkflow as createSingle,createSyntheticCompanyRosterPayrollReadinessWorkflow as createRoster,createSyntheticCompanyAttendancePayrollReadinessWorkflow as createAttendance,createSyntheticCompanyPeriodPayrollReadinessWorkflow as createPeriod} from '../../dist/hr/hr-payroll-canonical-source.js';
 const previous=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;});
 const start='2026-12-01';

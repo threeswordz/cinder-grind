@@ -103,9 +103,14 @@ The calendar preview itself remains read-only and is not historical compliance.
   Unknown first-entry evidence cannot later establish that an already-entered
   report was written late. Legacy records without a deadline capture field,
   malformed or conflicting histories, missing calendars, ambiguous start
-  times, and genuinely changed cutoff evidence remain not assessed.
-- At submit, the resolved cutoff, selected calendar identity, timezone and
-  local date/time must match; an unrelated future holiday or other calendar
+  times, and, for a report written on time, genuinely changed cutoff evidence
+  remain not assessed.
+- A report already late when it was written keeps that mark, as a draft and
+  after submission, whatever happens to the calendar later: a holiday added, a
+  start time moved, or the calendar replaced or deactivated (Owner decision,
+  28 December 2026, recorded in #414).
+- For a report written on time, at submit the resolved cutoff, selected
+  calendar identity, timezone and local date/time must match; an unrelated future holiday or other calendar
   edit that leaves this cutoff unchanged does not hide the assessment. The
   original full-calendar fingerprint is retained for audit, not used as an
   unrelated-edit veto. This does not assert that the calendar never changed
@@ -118,9 +123,13 @@ The calendar preview itself remains read-only and is not historical compliance.
   existing reports or effective-dated official historical compliance decision.
   Weekly readback cannot recompute these facts using today's calendar. New
   evidence enters the review fingerprint; unassessed legacy hashes remain.
-- Creation keeps the serializable report/children/audit transaction and retries
-  only a confirmed rolled-back P2034 write conflict, at most twice. No update,
-  submit, correction, acknowledgment, duplicate or other failure is retried.
+- Creation now runs its report/children/audit transaction at SERIALIZABLE
+  isolation (previously the database default); submission already did. Both retry
+  only a confirmed rolled-back P2034 write conflict, at most twice.
+  A submission is retried (PR #585) only while the draft, its progress and
+  equipment lines and its audit events are the same as when the request first
+  read them; otherwise it is refused and the draft is kept. No update,
+  correction, acknowledgment, duplicate or other failure is retried.
   Unique Project/date and existing Project/Company checks are unchanged.
 
 Regression coverage is in the already registered site-weekly-summary unit suite
