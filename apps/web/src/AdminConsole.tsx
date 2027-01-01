@@ -30,6 +30,23 @@ import { ClientFinanceWorkspace } from './finance/ClientFinanceWorkspace';
 import { FinanceWorkspace } from './finance/FinanceWorkspace';
 import { FinanceReportingWorkspace } from './finance/FinanceReportingWorkspace';
 import { PaymentFinanceWorkspace } from './finance/PaymentFinanceWorkspace';
+import { PettyCashWorkspace } from './finance/PettyCashWorkspace';
+import { LeaveRequestWorkspace } from './hr/LeaveRequestWorkspace';
+import { PayrollWorkspace } from './payroll/PayrollWorkspace';
+import { BankReconciliationWorkspace } from './finance/BankReconciliationWorkspace';
+import { PaymentCalendarWorkspace } from './finance/PaymentCalendarWorkspace';
+import { canSeeCalendar } from './finance/payment-calendar-policy';
+import { InvoiceHoldWorkspace } from './finance/InvoiceHoldWorkspace';
+import { mayMakeAccountantFile } from './finance/accountant-file-policy';
+import { AccountantFileWorkspace } from './finance/AccountantFileWorkspace';
+import { taxReportParts } from './finance/tax-record-policy';
+import { ReceiptEvidenceWorkspace } from './finance/ReceiptEvidenceWorkspace';
+import { TaxReportWorkspace } from './finance/TaxReportWorkspace';
+import { PaymentPlanWorkspace } from './finance/PaymentPlanWorkspace';
+import { CompanyBorrowingWorkspace } from './finance/CompanyBorrowingWorkspace';
+import { OtherIncomeWorkspace } from './finance/OtherIncomeWorkspace';
+import { ReimbursementWorkspace } from './finance/ReimbursementWorkspace';
+import { SupplierAdvanceWorkspace } from './finance/SupplierAdvanceWorkspace';
 import { RetentionFinanceWorkspace } from './finance/RetentionFinanceWorkspace';
 import { InventoryWorkspace } from './inventory/InventoryWorkspace';
 import { SubcontractsWorkspace } from './subcontracts/SubcontractsWorkspace';
@@ -62,6 +79,18 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           label: 'HR / Employees',
           permission: 'hr.employment.view',
           content: <HrWorkspace user={user} />,
+        },
+        {
+          key: 'leave-requests',
+          label: 'Leave and Overtime',
+          permission: 'hr.request.view',
+          content: <LeaveRequestWorkspace user={user} />,
+        },
+        {
+          key: 'payroll',
+          label: 'Payroll',
+          permission: 'hr.payroll.view',
+          content: <PayrollWorkspace user={user} />,
         },
         {
           key: 'management',
@@ -116,6 +145,78 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
             initialPaymentId={linkedSource?.sectionKey === 'payments' ? linkedSource.recordId : undefined}
             onOpenSource={openSource}
           />,
+        },
+        {
+          key: 'petty-cash',
+          label: 'Petty Cash',
+          permission: 'finance.petty_cash.view',
+          content: <PettyCashWorkspace user={user} />,
+        },
+        {
+          key: 'bank-reconciliation',
+          label: 'Bank Reconciliation',
+          permission: '__bank_reconciliation__',
+          content: <BankReconciliationWorkspace user={user} />,
+        },
+        {
+          key: 'payment-calendar',
+          label: 'Payment Calendar',
+          permission: '__payment_calendar__',
+          content: <PaymentCalendarWorkspace user={user} />,
+        },
+        {
+          key: 'invoice-holds',
+          label: 'Invoice Holds',
+          permission: 'finance.supplier_invoice.view',
+          content: <InvoiceHoldWorkspace user={user} />,
+        },
+        {
+          key: 'tax-reports',
+          label: 'Tax Reports',
+          permission: '__tax_reports__',
+          content: <TaxReportWorkspace user={user} />,
+        },
+        {
+          key: 'customer-receipts',
+          label: 'Customer Receipts',
+          permission: 'finance.payment.view',
+          content: <ReceiptEvidenceWorkspace user={user} />,
+        },
+        {
+          key: 'accountant-file',
+          label: 'Accountant File',
+          permission: '__accountant_file__',
+          content: <AccountantFileWorkspace user={user} />,
+        },
+        {
+          key: 'instalment-plans',
+          label: 'Instalment Plans',
+          permission: 'finance.payment_plan.view',
+          content: <PaymentPlanWorkspace user={user} />,
+        },
+        {
+          key: 'other-income',
+          label: 'Other Income',
+          permission: 'finance.other_income.view',
+          content: <OtherIncomeWorkspace user={user} />,
+        },
+        {
+          key: 'borrowing',
+          label: 'Company Borrowing',
+          permission: 'finance.borrowing.view',
+          content: <CompanyBorrowingWorkspace user={user} />,
+        },
+        {
+          key: 'reimbursements',
+          label: 'Reimbursements',
+          permission: 'finance.reimbursement.view',
+          content: <ReimbursementWorkspace user={user} />,
+        },
+        {
+          key: 'supplier-deposits',
+          label: 'Supplier Deposits',
+          permission: 'finance.advance.view',
+          content: <SupplierAdvanceWorkspace user={user} />,
         },
         {
           key: 'retention',
@@ -387,6 +488,16 @@ export function AdminConsole({ user, onLogoutSuccess }: { user: CurrentUser; onL
           ? user.permissions.some((permission) =>
               permission.startsWith('finance.payment.'),
             )
+          : section.permission === '__bank_reconciliation__'
+          ? ['finance.bank_reconciliation.view', 'finance.payment.view', 'projects.access_all'].every(
+              (permission) => user.permissions.includes(permission),
+            )
+          : section.permission === '__tax_reports__'
+          ? taxReportParts(user.permissions).length > 0
+          : section.permission === '__accountant_file__'
+          ? mayMakeAccountantFile(user.permissions)
+          : section.permission === '__payment_calendar__'
+          ? canSeeCalendar(user.permissions)
           : section.permission === '__finance_reports__'
           ? user.permissions.some((permission) =>
               [

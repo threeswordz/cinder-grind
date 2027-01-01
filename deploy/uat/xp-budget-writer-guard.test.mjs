@@ -20,9 +20,11 @@ const schema=read('../../apps/api/prisma/schema.prisma');
 const blob=s=>createHash('sha1').update(`blob ${Buffer.byteLength(s)}\0`).update(s).digest('hex');
 
 test('guard fixture table and required column inventory matches the actual pinned Prisma schema',()=>{
- // DEC-049 adds an HR-only allowance source and inverse relations; the
- // mapped guard table and required column assertions below remain mandatory.
- assert.equal(blob(schema),'d92338bb0ed25f522799d782836b59947faa6e77');
+ // #590 correction 06942bd2 (F6/F3) and #599 policy correction d2951efb (D7/D10/D14) change
+ // bank, payroll, departure and receipt models and their back-relations. All 23 guarded model
+ // definitions, table mappings and required columns are identical to frozen 57051d4c and to the
+ // previous pin at 74cf5131. The exact schema pin and every inventory assertion remain mandatory.
+ assert.equal(blob(schema),'75ab1b575a8926dfa3199afa783b663e78ce5bef');
  const tableList=guard.match(/FOREACH tbl IN ARRAY ARRAY\[([^\]]+)\] LOOP/)[1];
  assert.deepEqual([...tableList.matchAll(/'([^']+)'/g)].map(x=>x[1]).sort(),[...tables].sort());
  for(const [table,entry] of Object.entries(guardedTables)){

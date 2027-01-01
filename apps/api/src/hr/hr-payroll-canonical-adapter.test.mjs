@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
-import {readSyntheticPayrollOvertimeSource as read,readSyntheticPayrollOvertimeSourceSet as set,readSyntheticPayrollOvertimeCensus as census} from './dist/hr-payroll-canonical-source.js';
+import {readSyntheticPayrollOvertimeSource as read,readSyntheticPayrollOvertimeSourceSet as set,readSyntheticPayrollOvertimeCensus as census} from '../../dist/hr/hr-payroll-canonical-source.js';
 const previous=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;});
 const day='2026-12-01',date=new Date(day+'T00:00:00Z');

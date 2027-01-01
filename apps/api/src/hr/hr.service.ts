@@ -15,6 +15,7 @@ import { DocumentStorage } from '../documents/document-storage';
 import { DocumentPolicyService } from '../documents/document-policy.service';
 import { sealHrPrivateAttachment, openHrPrivateAttachment,
   HR_PRIVATE_ATTACHMENT_MAX_BYTES, type HrAttachmentFile } from './hr-private-attachment-codec';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { HrPrivateCrypto, HrPrivateBinding } from './hr-private-crypto';
 import * as input from './hr-input';
 import { parseOfficeAttendanceCsv } from './attendance-import';
@@ -912,6 +913,7 @@ export class HrService {
     if(reviewCompanyId!==undefined&&mode!=='review') throw notFound();
     return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_REVISION',
       {projectId,periodStart,action,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        await this.assertPayrollOpen(tx,companyId,periodStart);
         let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:projectId,periodStart}}});
         if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
         if(action==='CREATE') {
@@ -987,6 +989,11 @@ export class HrService {
     });
   }
 
+  /** Approved payroll fixes its attendance: return an unpaid payroll first, or correct a paid one in the next period. */
+  private async assertPayrollOpen(tx:Prisma.TransactionClient,companyId:string,periodStart:Date) {
+    if(await tx.hrPayrollRun.count({where:{companyId,periodStart,state:{in:['APPROVED','PAID']}}}))
+      throw new ConflictException({code:'PAYROLL_PERIOD_LOCKED',detail:'Payroll for this period is approved, so its attendance is locked. HR corrects differences in the next payroll.'});
+  }
   /** HR records raw office input directly; no invented extra approval step.
    * Every save is a new recorded input snapshot, never payroll approval. */
   officeAttendanceWrite(supplied: AuthenticatedUserContext, companyId: string, periodRaw: unknown, raw: unknown) {
@@ -997,6 +1004,7 @@ export class HrService {
     const lines=this.parseAttendanceLines(value.lines,null,periodStart), reason=input.text(value.reason);
     return this.write(supplied,companyId,input.uuid(value.requestId),'ATTENDANCE_OFFICE_SAVE',
       {periodStart,expectedVersion,lines,reason},[],async(tx,auth)=>{
+        await this.assertPayrollOpen(tx,companyId,periodStart);
         let batch=await tx.hrAttendanceBatch.findUnique({where:{companyId_scopeKey_periodStart:{companyId,scopeKey:'OFFICE',periodStart}}});
         if((batch?.currentVersion??0)!==expectedVersion) throw conflict();
         if(!batch) batch=await tx.hrAttendanceBatch.create({data:{companyId,scopeKey:'OFFICE',periodStart}});
@@ -1017,7 +1025,7 @@ export class HrService {
       if (!auth.permissions.includes('hr.operational.view')) throw notFound();
       await this.projects.assertAccess(auth, projectId, tx);
       return tx.employee.findMany({ where: { companyId: auth.companyId, isActive: true,
-        projectMembers: { some: { projectId, isActive: true } } }, take: 100, orderBy: { id: 'asc' },
+        projectMembers: { some: { projectId, ...currentMembershipWhere() } } }, take: 100, orderBy: { id: 'asc' },
         select: { id: true, employeeCode: true, employeeName: true, jobTitle: true } });
     });
   }

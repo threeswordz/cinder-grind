@@ -285,23 +285,28 @@ export class SchedulingProgressService {
       context.auth,
       baselineId,
     );
-    const instance = await this.approvals.approve(
-      baseline.approvalInstanceId,
-      context.auth,
-      baseline.submittedByUserId,
-      comment,
-    );
-
-    await this.audit.record({
-      ...context,
-      entityType: 'SCHEDULE_BASELINE',
-      entityId: baseline.id,
-      action: 'APPROVAL_APPROVE',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
+    // The decision and its audit row commit together, or neither does.
+    const instance = await this.prisma.$transaction(async (tx) => {
+      const instance = await this.approvals.approve(
+        baseline.approvalInstanceId,
+        context.auth,
+        baseline.submittedByUserId,
+        comment,
+        undefined,
+        tx,
+      );
+      await this.audit.record({
+        ...context,
+        entityType: 'SCHEDULE_BASELINE',
+        entityId: baseline.id,
+        action: 'APPROVAL_APPROVE',
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
+      }, tx);
+      return instance;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return this.getBaseline(context.auth, baselineId);
   }
@@ -315,23 +320,27 @@ export class SchedulingProgressService {
       context.auth,
       baselineId,
     );
-    const instance = await this.approvals.reject(
-      baseline.approvalInstanceId,
-      context.auth,
-      baseline.submittedByUserId,
-      comment,
-    );
-
-    await this.audit.record({
-      ...context,
-      entityType: 'SCHEDULE_BASELINE',
-      entityId: baseline.id,
-      action: 'APPROVAL_REJECT',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
+    // The decision and its audit row commit together, or neither does.
+    const instance = await this.prisma.$transaction(async (tx) => {
+      const instance = await this.approvals.reject(
+        baseline.approvalInstanceId,
+        context.auth,
+        baseline.submittedByUserId,
+        comment,
+        tx,
+      );
+      await this.audit.record({
+        ...context,
+        entityType: 'SCHEDULE_BASELINE',
+        entityId: baseline.id,
+        action: 'APPROVAL_REJECT',
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
+      }, tx);
+      return instance;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return this.getBaseline(context.auth, baselineId);
   }

@@ -760,22 +760,28 @@ export class ProcurementService {
     comment?: string,
   ) {
     const request = await this.requestForApproval(context.auth, requestId);
-    const instance = await this.approvals.approve(
-      request.approvalInstanceId,
-      context.auth,
-      request.submittedByUserId,
-      comment,
-    );
-    await this.audit.record({
-      ...context,
-      entityType: 'PURCHASE_REQUEST',
-      entityId: request.id,
-      action: 'APPROVAL_APPROVE',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
+    // The decision and its audit row commit together, or neither does.
+    const instance = await this.prisma.$transaction(async (tx) => {
+      const instance = await this.approvals.approve(
+        request.approvalInstanceId,
+        context.auth,
+        request.submittedByUserId,
+        comment,
+        undefined,
+        tx,
+      );
+      await this.audit.record({
+        ...context,
+        entityType: 'PURCHASE_REQUEST',
+        entityId: request.id,
+        action: 'APPROVAL_APPROVE',
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
+      }, tx);
+      return instance;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return this.getRequest(context.auth, request.id);
   }
 
@@ -896,22 +902,27 @@ export class ProcurementService {
     comment?: string,
   ) {
     const request = await this.requestForApproval(context.auth, requestId);
-    const instance = await this.approvals.reject(
-      request.approvalInstanceId,
-      context.auth,
-      request.submittedByUserId,
-      comment,
-    );
-    await this.audit.record({
-      ...context,
-      entityType: 'PURCHASE_REQUEST',
-      entityId: request.id,
-      action: 'APPROVAL_REJECT',
-      newValues: {
-        approvalInstanceId: instance.id,
-        approvalState: instance.approvalState,
-      },
-    });
+    // The decision and its audit row commit together, or neither does.
+    const instance = await this.prisma.$transaction(async (tx) => {
+      const instance = await this.approvals.reject(
+        request.approvalInstanceId,
+        context.auth,
+        request.submittedByUserId,
+        comment,
+        tx,
+      );
+      await this.audit.record({
+        ...context,
+        entityType: 'PURCHASE_REQUEST',
+        entityId: request.id,
+        action: 'APPROVAL_REJECT',
+        newValues: {
+          approvalInstanceId: instance.id,
+          approvalState: instance.approvalState,
+        },
+      }, tx);
+      return instance;
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     return this.getRequest(context.auth, request.id);
   }
 

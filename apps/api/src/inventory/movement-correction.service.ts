@@ -1,5 +1,6 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { currentMembershipWhere } from '../authorization/project-membership';
 import { randomUUID } from 'node:crypto';
 import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
@@ -93,7 +94,7 @@ export class MovementCorrectionService {
     const employee = session?.user.employee;
     if (!session || !employee) return deny();
     const projects = await tx.project.findMany({ where: { companyId: auth.companyId, isActive: true, id: { in: source.projectIds },
-      members: { some: { employeeId: employee.id, isActive: true } } }, select: { id: true } });
+      members: { some: { employeeId: employee.id, ...currentMembershipWhere() } } }, select: { id: true } });
     const live = { assignments: session.user.userRoles, employeeCompanyId: employee.companyId,
       employeeActive: employee.isActive, assignedProjectIds: projects.map(p => p.id) };
     if (correctionAuthority({ auth, source, live, action, ...(requesterUserId ? { requesterUserId } : {}) }) !== 'ALLOW') return deny();

@@ -116,6 +116,16 @@ export type EquipmentCustodyLoan = {
   returnedOn:string|null; conditionIn:string|null; returnedByUserId:string|null; createdAt:string;
 };
 
+export type EquipmentOpenLoan = {
+  id:string; equipmentId:string; equipmentCode:string; equipmentName:string;
+  projectId:string; projectCode:string; projectName:string; borrowerName:string; siteLabel:string;
+  issuedOn:string; dueOn:string; conditionOut:string; daysOverdue:number;
+};
+export type EquipmentOpenLoans = {
+  asOfThailandDate:string; page:number; pageSize:number; matching:number;
+  totals:{ open:number; dueToday:number; overdue:number }; loans:EquipmentOpenLoan[];
+};
+
 function query(path: string, params: Record<string, string | undefined>) {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -130,6 +140,9 @@ export const equipmentApi = {
     apiRequest<Data<EquipmentCustodyBorrower[]>>(query('/equipment/custody/borrowers',{projectId,on})),
   custodyLoans: (projectId:string,equipmentId:string) =>
     apiRequest<Data<EquipmentCustodyLoan[]>>(query('/equipment/custody',{projectId,equipmentId})),
+  custodyOpen: (filter:{projectId?:string;state?:string;page:number}) =>
+    apiRequest<Data<EquipmentOpenLoans>>(query('/equipment/custody/open',
+      {projectId:filter.projectId||undefined,state:filter.state||undefined,page:String(filter.page)})),
   custodyCheckout: (body:{
     equipmentId:string;projectId:string;borrowerEmployeeId:string;siteLabel:string;
     issuedOn:string;dueOn:string;conditionOut:string;

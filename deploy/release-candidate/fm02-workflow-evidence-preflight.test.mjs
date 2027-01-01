@@ -1,3 +1,4 @@
+import {stripBusinessSchema} from './business-functions-release-contract.mjs';
 import {stripHrAllowanceSchema} from './hr-allowance-release-contract.mjs';
 import {stripXpBillingSchema} from './xp-billing-release-contract.mjs';
 import {ss16MigrationNames,ss16EvidenceKeys} from './ss16-release-contract.mjs';
@@ -128,7 +129,7 @@ for(const [name,tail,predecessor] of entries){
     const actualMode=classifySchema(source,successorLayer.text);
     assert.match(actualMode,/^migration-aware-ss16-/);
     const allowance=stripHrAllowanceSchema(candidateSchema);
-    const outer=(allowance.present?'hr-allowance-':'')+(stripXpBillingSchema(allowance.text).present?'xp-billing-':'');
+    const outer=(stripBusinessSchema(candidateSchema).present?'business-functions-':'')+(allowance.present?'hr-allowance-':'')+(stripXpBillingSchema(allowance.text).present?'xp-billing-':'');
     assert.equal(classifiedMode,'migration-aware-'+outer+'hr-accounting-successor-'+actualMode.slice('migration-aware-'.length),'Exact outer successor and inner SS16 classifier modes must agree');
     const purchasing=purchasingMode(actualMode);
     const pm02=pm02Mode(purchasing.prior);

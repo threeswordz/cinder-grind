@@ -504,6 +504,8 @@ jobs:
         run: node deploy/uat/v12-empty-recovery-ci.mjs
       - name: Validate workspace
         run: node deploy/uat/validate-isolated.mjs --engine docker
+      - name: Rehearse populated current-main business upgrade and backup restore
+        run: node deploy/release-candidate/main-business-upgrade-rehearsal.mjs
       - name: Verify bounded Finance HR recovery and launch delta
         run: |
           node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs apps/web/src/finance/finance-balance-summary.test.mjs apps/web/src/hr/hr-attendance-correction-policy.test.mjs

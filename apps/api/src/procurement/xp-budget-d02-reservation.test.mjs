@@ -67,7 +67,7 @@ test('reject category excess even when project has capacity; reject project exce
 test('increased revision reserves only increment and linked pending overlap; decrease does not free before approval',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const g=fixture();g.amend(80);assert.equal((await g.run()).pendingReservation,'15');});
 test('only reciprocal retained rejection releases a supplier reservation; hold unmapped and changed amendment category',async()=>{const f=fixture();const p=f.invoices.find(i=>i.id==='p');p.state='REJECTED';await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));Object.assign(p,{approvalInstance:approval('p','SUPPLIER_INVOICE','REJECTED'),rejectedByUserId:'checker',rejectedAt:now,decidedAt:now});assert.equal((await f.run()).pendingReservation,'0');const g=fixture();g.invoice('unmapped','SUBMITTED',1,false,{wbsId:null,costCodeId:null});await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','mapping'));const h=fixture();h.amend(130,{wbsId:'w',costCodeId:'other'});await assert.rejects(h.run(),error('XP_BUDGET_D02_SOURCE_HOLD','lineage'));});
 test('rejection or reviewed cancellation releases only the pending amendment, not its approved prior exposure',async()=>{const f=fixture();f.amend(150);assert.equal((await f.run()).pendingReservation,'45');const next=f.orders[1];next.approvalInstance=approval('next','PURCHASE_ORDER','REJECTED');assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');next.approvalInstance=approval('next','PURCHASE_ORDER','CANCELLED');await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','without a cancelled order'));Object.assign(next,{cancelledAt:now,cancelledByUserId:'checker',cancellationReason:'Reviewed'});assert.equal((await f.run()).pendingReservation,'15');assert.equal((await f.run()).remainingCommitment,'90');f.tx.auditLog.findMany=async()=>[];await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','cancellation evidence'));});
-test('nonzero commercial extras and unsupported subcontract exposure fail closed',async()=>{const f=fixture();f.orders[0].vatRatePercent=D(7);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','VAT'));const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED',versions:[],workOrders:[],variations:[],certifications:[]}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
+test('unsupported subcontract exposure fails closed',async()=>{const g=fixture();g.tx.subcontractAgreement.findMany=async()=>[{id:'unmapped',companyId:'c',projectId:'p',approvalState:'SUBMITTED',versions:[],workOrders:[],variations:[],certifications:[]}];await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','Subcontract'));});
 test('hold inconsistent canonical detail and reciprocal approval evidence',async()=>{const f=fixture();f.report.dimensionBreakdown[0].remainingCommitment.total=D(91);await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));const g=fixture();g.invoices[0].approvalInstance.entityId='other';await assert.rejects(g.run(),error('XP_BUDGET_D02_SOURCE_HOLD','approval'));});
 
 
@@ -254,13 +254,99 @@ test('held subcontract reader verifies rejected history before excluding mapped 
    f.tx.auditLog.findMany=async()=>bad;
    await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','rejection history'));
  }
+ // A reversal label on a rejected certification has no approved origin.
  f.tx.auditLog.findMany=async()=>[audit];c.state='REVERSED';c.reversedAt=now;
- await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','reversal history'));
+ await assert.rejects(read(f.tx,'c','p'),error('XP_BUDGET_D02_SOURCE_HOLD','approval source'));
 });
 
-test('all commercial header components must be explicitly zero; no unknown, negative or nonzero amount is allocated',async()=>{
+const later=new Date(now.getTime()+1000),category=JSON.stringify(['w','mat']);
+const releaseAudit=(oldValues,newValues)=>({actorUserId:'releaser',actorUser:{companyId:'c'},oldValues,newValues});
+const reversedHeader={state:'REVERSED',reversedByUserId:'releaser',reversedAt:later,reversalReason:'Correct synthetic record',approvedByUserId:'checker',approvedAt:now};
+const reversedValues={state:'REVERSED',reason:'Correct synthetic record',reversedAt:later.toISOString()};
+async function releaseFixture(agreements,audits,payments=0){
+ const {readHeldSubcontractExposure:read}=await import('../../dist/procurement/xp-budget-subcontract-exposure.js');
+ const f=fixture(),asked=[];
+ f.tx.subcontractAgreement.findMany=async()=>agreements;
+ f.tx.auditLog.findMany=async({where})=>{asked.push(where);return audits[where.entityId]??[];};
+ f.tx.subcontractPaymentAllocation={count:async()=>payments};
+ return {read:()=>read(f.tx,'c','p'),asked};
+}
+const held=(f,detail)=>assert.rejects(f.read(),error('XP_BUDGET_D02_SOURCE_HOLD',detail));
+
+test('a proven certification reversal returns its amount to the remaining commitment',async()=>{
+ const build=()=>{const sub=mappedSubcontract();Object.assign(sub.certifications[0],reversedHeader);return sub;};
+ const good=releaseAudit({state:'APPROVED',certifiedGross:'30.00'},reversedValues);
+ const f=await releaseFixture([build()],{cert1:[good]}),row=(await f.read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['0','100']);
+ assert.deepEqual(f.asked.map(w=>[w.companyId,w.entityType,w.entityId,w.action]),[['c','SUBCONTRACT_CERTIFICATION','cert1','REVERSE']]);
+ for(const audits of [[],[good,good],[{...good,actorUserId:'other'}],[{...good,actorUser:{companyId:'foreign'}}],
+  [releaseAudit({state:'APPROVED',certifiedGross:'29.00'},reversedValues)],[releaseAudit({state:'SUBMITTED',certifiedGross:'30.00'},reversedValues)],
+  [releaseAudit(good.oldValues,{...reversedValues,reason:'Different'})],[releaseAudit(good.oldValues,{...reversedValues,reversedAt:now.toISOString()})],
+  [releaseAudit(null,reversedValues)],[releaseAudit([],reversedValues)]])
+  await held(await releaseFixture([build()],{cert1:audits}),'reversal history');
+ for(const change of [{reversedByUserId:null},{reversalReason:'  '},{approvedByUserId:null},{approvedAt:null},{approvedAt:new Date(later.getTime()+1)}]){
+  const sub=build();Object.assign(sub.certifications[0],change);await held(await releaseFixture([sub],{cert1:[good]}),'reversal history');
+ }
+ const relabelled=build();relabelled.certifications[0].state='APPROVED';
+ await held(await releaseFixture([relabelled],{cert1:[good]}),'contradictory certification reversal');
+ await held(await releaseFixture([build()],{cert1:[good]},1),'active payment');
+});
+test('a reversed variation leaves the ceiling only with its own reversal record',async()=>{
+ const build=()=>{const sub=mappedSubcontract();sub.variations=[{id:'var',companyId:'c',projectId:'p',agreementId:'sub',currencyCode:'THB',valueDelta:D(20),
+  approvalInstanceId:'approval-var',approvalInstance:approval('var','SUBCONTRACT_VARIATION','APPROVED'),...reversedHeader}];return sub;};
+ const good=releaseAudit({state:'APPROVED',valueDelta:'20.00',currentCeiling:'120.00'},{...reversedValues,nextCeiling:'100.00'});
+ const row=(await (await releaseFixture([build()],{var:[good]})).read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['30','70']);
+ await held(await releaseFixture([build()],{}),'reversal history');
+ await held(await releaseFixture([build()],{var:[releaseAudit({state:'APPROVED',valueDelta:'19.00'},reversedValues)]}),'reversal history');
+ const label=build();label.variations[0].state='APPROVED';await held(await releaseFixture([label],{var:[good]}),'contradictory variation reversal');
+ const foreign=build();foreign.variations[0].approvalInstance.companyId='foreign';await held(await releaseFixture([foreign],{var:[good]}),'approval source');
+});
+test('a cancelled agreement releases its commitment only when proven and unused',async()=>{
+ const build=()=>{const sub=mappedSubcontract();return Object.assign(sub,{id:'gone',workOrders:[],certifications:[],approvalState:'CANCELLED',firstApprovedAt:now,
+  cancelledAt:later,cancelledByUserId:'releaser',cancellationReason:'Synthetic scope withdrawn',
+  versions:[{...sub.versions[0],id:'gone-v',agreementId:'gone',approvalInstanceId:'approval-gone-v',approvalInstance:approval('gone-v','SUBCONTRACT_AGREEMENT','APPROVED')}]});};
+ const good=releaseAudit({approvalState:'APPROVED'},{approvalState:'CANCELLED',cancelledAt:later.toISOString(),cancellationReason:'Synthetic scope withdrawn'});
+ const row=(await (await releaseFixture([build(),mappedSubcontract()],{gone:[good]})).read()).get(category);
+ assert.deepEqual([row.actual.toFixed(),row.remaining.toFixed()],['30','70']);
+ await held(await releaseFixture([build()],{}),'cancellation history');
+ await held(await releaseFixture([build()],{gone:[{...good,newValues:{...good.newValues,cancellationReason:'Different'}}]}),'cancellation history');
+ for(const change of [a=>{a.workOrders=mappedSubcontract().workOrders;},a=>{a.certifications=[mappedSubcontract().certifications[1]];},
+  a=>{a.versions[0].approvalState='SUBMITTED';},a=>{a.companyId='foreign';}]){
+  const sub=build();change(sub);await held(await releaseFixture([sub],{gone:[good]}),'active usage');
+ }
+ const none=build();none.versions=[];await held(await releaseFixture([none],{gone:[good]}),'no approved version');
+ const label=build();label.approvalState='APPROVED';await held(await releaseFixture([label],{gone:[good]}),'agreement lifecycle');
+});
+
+test('a release preview omits only one live approved target and keeps every other hold',async()=>{
+ const {readHeldSubcontractRelease:preview}=await import('../../dist/procurement/xp-budget-subcontract-exposure.js');
+ const run=(agreements,entityType,id)=>{const f=fixture();f.tx.subcontractAgreement.findMany=async()=>agreements;f.tx.auditLog.findMany=async()=>[];
+  return preview(f.tx,'c','p',{entityType,id});};
+ const shown=r=>[r.target&&Object.values(r.target).map(v=>v.toFixed()),...['actual','remaining'].map(k=>r.categories.get(category)[k].toFixed())];
+ const fails=(agreements,type,id,detail)=>assert.rejects(run(agreements,type,id),error('XP_BUDGET_D02_SOURCE_HOLD',detail));
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION','cert1')),[['30','0','30'],'0','100']);
+ // Not in this Project: nothing is omitted and no target is claimed.
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION','elsewhere')),[null,'30','70']);
+ // A target identifier of another kind never matches.
+ assert.deepEqual(shown(await run([mappedSubcontract()],'SUBCONTRACT_VARIATION','cert1')),[null,'30','70']);
+ await fails([mappedSubcontract()],'SUBCONTRACT_CERTIFICATION',mappedSubcontract().certifications[1].id,'not a live approved release target');
+ const varied=value=>{const sub=mappedSubcontract();sub.variations=[{id:'var',companyId:'c',projectId:'p',agreementId:'sub',currencyCode:'THB',valueDelta:D(value),state:'APPROVED',reversedAt:null,
+  approvalInstanceId:'approval-var',approvalInstance:approval('var','SUBCONTRACT_VARIATION','APPROVED')}];return sub;};
+ assert.deepEqual(shown(await run([varied(20)],'SUBCONTRACT_VARIATION','var')),[['0','20','0'],'30','70']);
+ assert.deepEqual(shown(await run([varied(-20)],'SUBCONTRACT_VARIATION','var')),[['0','0','20'],'30','70']);
+ await fails([varied(20)],'SUBCONTRACT_CERTIFICATION','cert1','ceiling is not fully allocated');
+ const foreign=varied(20);foreign.variations[0].approvalInstance.companyId='foreign';await fails([foreign],'SUBCONTRACT_VARIATION','var','approval source');
+ const spare=()=>{const sub=mappedSubcontract();return Object.assign(sub,{id:'spare',workOrders:[],certifications:[],originalValue:D(50),
+  versions:[{...sub.versions[0],id:'spare-v',agreementId:'spare',originalValue:D(50),approvalInstanceId:'approval-spare-v',approvalInstance:approval('spare-v','SUBCONTRACT_AGREEMENT','APPROVED')}]});};
+ assert.deepEqual(shown(await run([mappedSubcontract(),spare()],'SUBCONTRACT_AGREEMENT','spare')),[['0','50','0'],'30','70']);
+ await fails([mappedSubcontract(),spare()],'SUBCONTRACT_CERTIFICATION','cert1','ceiling is not fully allocated');
+ await fails([mappedSubcontract()],'SUBCONTRACT_AGREEMENT','sub','active usage');
+});
+
+test('unknown or negative header components are held',async()=>{
  for(const field of ['discountAmount','freightAmount','additionalChargeAmount','vatRatePercent']){
-  for(const value of [null,D(1),D(-1)]){
+  for(const value of [null,D(-1)]){
    const f=fixture();f.orders[0][field]=value;
    await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','allocation'));
   }
@@ -307,4 +393,42 @@ test('shared reservation requires complete exact split-award evidence for every 
  demand.rfqLines=[];await denied();
  demand.rfqLines=[split];await denied();demand.rfqLines=rows;
  assert.equal((await f.run()).exposure,'155');
+});
+
+test('an approved order counts its full cost while the canonical pre-VAT report still reconciles',async()=>{
+ // Net 120 - 10 + 20 = 130, plus 10% VAT = 143; approved invoice 30 leaves 113.
+ const f=fixture();Object.assign(f.orders[0],{discountAmount:D(10),freightAmount:D(15),additionalChargeAmount:D(5),vatRatePercent:D(10)});
+ const r=await f.run();
+ assert.deepEqual([r.recognizedActual,r.remainingCommitment,r.pendingReservation,r.exposure],['50','113','15','178']);
+ assert.equal(r.categories.find(c=>c.category===JSON.stringify(['w','mat'])).remainingCommitment,'113');
+ f.report.dimensionBreakdown[0].remainingCommitment.total=D(113);f.report.totals.remainingCommitment.total=D(113);
+ await assert.rejects(f.run(),error('XP_BUDGET_D02_SOURCE_HOLD','reconcile'));
+});
+test('VAT alone can exceed a category limit that the item value fits',async()=>{
+ // Exposure is 50 actual + 90 remaining + 15 pending + 345 = 500, exactly the limit.
+ const amend=vat=>{const f=fixture();f.amend(465);f.orders[1].vatRatePercent=D(vat);return f;};
+ assert.equal((await amend(0).run()).exposure,'500');
+ await assert.rejects(amend('0.01').run(),error('XP_BUDGET_D02_LIMIT_EXCEEDED','category'));
+});
+test('an amendment reserves only its full-cost increase and approval exchanges it exactly',async()=>{
+ const f=fixture();f.amend(150);f.orders[0].vatRatePercent=D(7);f.orders[1].vatRatePercent=D(7);
+ // 128.40 approved and 160.50 proposed; 30 already invoiced.
+ const before=await f.run();assert.deepEqual([before.remainingCommitment,before.pendingReservation,before.exposure],['98.4','47.1','195.5']);
+ f.orders[1].approvalInstance=approval('next','PURCHASE_ORDER','APPROVED');
+ f.snapshot.familyHeads[0]={poNumber:'P1',orderId:'next',revisionNo:2,cancelled:false};
+ f.snapshot.commitments[0]={projectId:'p',orderId:'next',quotationAwardId:'award',line:{...dim,amount:'150'}};
+ f.report.totals.remainingCommitment.total=D(120);f.report.dimensionBreakdown[0].remainingCommitment.total=D(120);
+ const after=await f.run();assert.deepEqual([after.remainingCommitment,after.pendingReservation,after.exposure],['130.5','15','195.5']);
+ assert.equal(validD02DecisionTransition([before],[after],'AMENDMENT_APPROVAL'),true);
+});
+test('a shared order allocates freight over every Project item, not only the current Project',async()=>{
+ const f=fixture(),po=f.orders[0],line=po.lines[0];
+ Object.assign(po,{projectId:null,scopeKind:'CONSOLIDATED',supplierId:'s',freightAmount:D(19),vatRatePercent:D(7)});
+ Object.assign(line,pinnedAllocation({...line,allocationCompanyId:'c',allocationProjectId:'p'}));
+ po.lines.push(pinnedAllocation({...line,id:'other-line',quotationAwardId:'other-award',allocationProjectId:'q',amount:D(70)}));
+ f.snapshot.budgets.push({...f.snapshot.budgets[0],projectId:'q'});
+ f.snapshot.commitments.push({projectId:'q',orderId:'po',quotationAwardId:'other-award',line:{...dim,amount:'70'}});
+ for(const i of [0,3])Object.assign(f.invoices[i].items[0].purchaseOrderLine,{allocationCompanyId:'c',allocationProjectId:'p'});
+ // (120 + 12 freight) x 1.07 = 141.24, less the approved 30 invoice.
+ const r=await f.run();assert.equal(r.remainingCommitment,'111.24');assert.equal(r.exposure,'176.24');
 });

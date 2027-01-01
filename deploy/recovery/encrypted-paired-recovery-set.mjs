@@ -1,6 +1,6 @@
 // INF02 encrypted paired-set packaging; existing verified capture only.
 import {createHash} from 'node:crypto';
-import {constants} from 'node:fs';
+import {constants,realpathSync} from 'node:fs';
 import {lstat,realpath,open,mkdir,mkdtemp,readdir,rename,rm} from 'node:fs/promises';
 import {dirname,resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -192,6 +192,6 @@ async function runCommand(args){
  }finally{key?.fill(0);}
 }
 
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  process.exitCode=await runCommand(process.argv.slice(2));
 }

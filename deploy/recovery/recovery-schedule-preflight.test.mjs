@@ -1,3 +1,8 @@
+// This suite is already explicitly selected by full CI. Keep the associated
+// capture lifecycle/integrity checks in the same recovery validation lane.
+import './recovery-capture-lock.test.mjs';
+import './recovery-capture-lifecycle.test.mjs';
+import './recovery-capture-integrity.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';

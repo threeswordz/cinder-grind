@@ -180,10 +180,20 @@ export class AdministrationService {
     });
   }
 
-  listNumberSequences(companyId: string) {
-    return this.prisma.numberSequence.findMany({
+  async listNumberSequences(companyId: string) {
+    const rows = await this.prisma.numberSequence.findMany({
       where: { companyId },
       orderBy: { sequenceCode: 'asc' },
+    });
+    return rows.map((row) => {
+      let configurationEditable = false;
+      try {
+        this.numberSequences.assertEditable(row.nextValue, row.lastPeriodKey, row.sequenceCode);
+        configurationEditable = true;
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+      }
+      return { ...row, configurationEditable };
     });
   }
 
@@ -242,6 +252,13 @@ export class AdministrationService {
     },
   ) {
     return this.prisma.$transaction(async (tx) => {
+      // The issuer takes the same row lock. Check eligibility only after any
+      // concurrent allocation commits; never edit a number already issued.
+      await tx.$queryRaw(
+        Prisma.sql`SELECT "id" FROM "number_sequences"
+          WHERE "id" = ${id}::uuid AND "company_id" = ${context.auth.companyId}::uuid
+          FOR UPDATE`,
+      );
       const before = await tx.numberSequence.findFirst({
         where: { id, companyId: context.auth.companyId },
       });
@@ -278,7 +295,7 @@ export class AdministrationService {
       );
 
       return after;
-    });
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
   }
 
   listSystemSettings(companyId: string) {

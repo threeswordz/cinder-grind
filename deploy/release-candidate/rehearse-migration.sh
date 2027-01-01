@@ -52,6 +52,20 @@ if ! git diff --quiet "$RC_PREVIOUS_RELEASE_COMMIT" "$RELEASE_COMMIT" -- apps/ap
   rm -f "$previous_schema_check"
 fi
 
+business_functions=false
+business_functions_historical=NOT_APPLICABLE
+business_functions_rollback=NOT_APPLICABLE
+export BUSINESS_FUNCTIONS_UPGRADE=NO
+if [[ "$schema_mode" == migration-aware-business-functions-* ]]; then
+  [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "$RC_ENVIRONMENT" == ci ]] ||
+    fail "business function historical rehearsal requires an owned GitHub-hosted CI service"
+  business_functions=true
+  if [[ "$schema_mode" == migration-aware-business-functions-schema ]]; then
+    fail "business function-only predecessor requires its dedicated populated rehearsal"
+  fi
+  schema_mode="migration-aware-${schema_mode#migration-aware-business-functions-}"
+fi
+
 hr_allowance=false
 hr_allowance_historical=NOT_APPLICABLE
 hr_allowance_rollback=NOT_APPLICABLE
@@ -71,6 +85,14 @@ gl_operational=false
 gl_operational_historical=NOT_APPLICABLE
 gl_operational_rollback=NOT_APPLICABLE
 export GL_OPERATIONAL_UPGRADE=NO
+project_access=false
+project_access_historical=NOT_APPLICABLE
+project_access_rollback=NOT_APPLICABLE
+export PROJECT_ACCESS_UPGRADE=NO
+site_change=false
+site_change_historical=NOT_APPLICABLE
+site_change_rollback=NOT_APPLICABLE
+export SITE_CHANGE_UPGRADE=NO
 
 xp_billing=false
 xp_billing_historical=NOT_APPLICABLE
@@ -343,6 +365,33 @@ NODE
 [[ "$gl_operational" == true || "$gl_operational" == false ]] || fail "operational GL migration check returned no result"
 if [[ "$gl_operational" == true && "$hr_proof" != true ]]; then
   fail "operational GL rehearsal requires the existing populated preservation path"
+fi
+business_group="$(node --input-type=module - "$migration_list" <<'NODE'
+import {verifyBusinessMigrationSource} from './deploy/release-candidate/business-functions-release-contract.mjs';
+console.log(verifyBusinessMigrationSource(process.argv[2].split(',')));
+NODE
+)" || fail "business function migration group is partial or changed"
+[[ "$business_group" == "$business_functions" ]] || fail "business function schema and migrations do not match"
+if [[ "$business_functions" == true && "$hr_proof" != true ]]; then
+  fail "business function rehearsal requires the existing populated preservation path"
+fi
+project_access="$(node --input-type=module - "$migration_list" <<'NODE'
+import {verifyProjectAccessMigrationSource} from './deploy/release-candidate/project-access-release-contract.mjs';
+console.log(verifyProjectAccessMigrationSource(process.argv[2].split(',')));
+NODE
+)" || fail "Project access migration is changed or duplicated"
+[[ "$project_access" == true || "$project_access" == false ]] || fail "Project access migration check returned no result"
+if [[ "$project_access" == true && "$hr_proof" != true ]]; then
+  fail "Project access rehearsal requires the existing populated preservation path"
+fi
+site_change="$(node --input-type=module - "$migration_list" <<'NODE'
+import {verifySiteChangeMigrationSource} from './deploy/release-candidate/site-change-release-contract.mjs';
+console.log(verifySiteChangeMigrationSource(process.argv[2].split(',')));
+NODE
+)" || fail "Site change migration is changed or duplicated"
+[[ "$site_change" == true || "$site_change" == false ]] || fail "Site change migration check returned no result"
+if [[ "$site_change" == true && "$hr_proof" != true ]]; then
+  fail "Site change rehearsal requires the existing populated preservation path"
 fi
 if [[ "$hr_allowance" == true ]]; then
   [[ "$xp_billing" == true && "$hr_proof" == true ]] || fail "HR allowance historical rehearsal requires populated XP and HR preservation"
@@ -861,6 +910,9 @@ fi
 
 if [[ "$hr_allowance" == true ]]; then export HR_ALLOWANCE_SCHEMA_UPGRADE=YES; fi
 if [[ "$gl_operational" == true ]]; then export GL_OPERATIONAL_UPGRADE=YES; fi
+if [[ "$business_functions" == true ]]; then export BUSINESS_FUNCTIONS_UPGRADE=YES; fi
+if [[ "$project_access" == true ]]; then export PROJECT_ACCESS_UPGRADE=YES; fi
+if [[ "$site_change" == true ]]; then export SITE_CHANGE_UPGRADE=YES; fi
 candidate_admin_email=rc-admin@example.invalid
 if [[ "$hr_proof" == true ]]; then
   DATABASE_URL="$upgrade_url" node "$RC_DIR/hr-upgrade.mjs" verify "$previous_root" "$tmp_root/hr-predecessor.json"
@@ -874,6 +926,9 @@ fi
 if [[ "$xp_billing" == true ]]; then xp_billing_historical=PASS; fi
 if [[ "$hr_allowance" == true ]]; then hr_allowance_historical=PASS; fi
 if [[ "$gl_operational" == true ]]; then gl_operational_historical=PASS; fi
+if [[ "$business_functions" == true ]]; then business_functions_historical=PASS; fi
+if [[ "$project_access" == true ]]; then project_access_historical=PASS; fi
+if [[ "$site_change" == true ]]; then site_change_historical=PASS; fi
 if [[ "$equipment_schema" == true ]]; then
   node --test "$RC_DIR/equipment-successor-preflight.test.mjs" "$RC_DIR/equipment-successor-historical.test.mjs" "$RC_DIR/historical-snapshot.test.mjs"
   equipment_source_contract=PASS
@@ -1222,7 +1277,7 @@ candidate_status=$?
 set -e
 [[ "$candidate_status" -ne 0 ]] || fail "candidate migration status unexpectedly treats pre-upgrade restore as current"
 
-export XP_BILLING_SCHEMA_UPGRADE=NO HR_ALLOWANCE_SCHEMA_UPGRADE=NO GL_OPERATIONAL_UPGRADE=NO
+export XP_BILLING_SCHEMA_UPGRADE=NO HR_ALLOWANCE_SCHEMA_UPGRADE=NO GL_OPERATIONAL_UPGRADE=NO BUSINESS_FUNCTIONS_UPGRADE=NO PROJECT_ACCESS_UPGRADE=NO SITE_CHANGE_UPGRADE=NO
 if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   if [[ "$legacy_upgrade" == true ]]; then
     HR_ACCOUNTING_SUCCESSOR_UPGRADE=NO SS16_SCHEMA_UPGRADE=NO PUR07_SCHEMA_UPGRADE=NO PUR01_SCHEMA_UPGRADE=NO PUR12_SCHEMA_UPGRADE=NO PUR04_SCHEMA_UPGRADE=NO PM02_SCHEMA_UPGRADE=NO FM02_SCHEMA_UPGRADE=NO MATERIAL_UOM_STAGE_C_SCHEMA_UPGRADE=NO MATERIAL_UOM_EFFECT_SCHEMA_UPGRADE=NO MATERIAL_UOM_SCHEMA_UPGRADE=NO SUBCONTRACT_PHYSICAL_SCHEMA_UPGRADE=NO TRANSFER_SCHEMA_UPGRADE=NO RECEIVING_SCHEMA_UPGRADE=NO SITE_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_ISSUE_SCHEMA_UPGRADE=NO MATERIAL_PLAN_SCHEMA_UPGRADE=NO MATERIAL_REQUEST_SCHEMA_UPGRADE=NO HR_SCHEMA_UPGRADE=NO HR_DOCUMENT_SCHEMA_UPGRADE=NO STOCK_COUNT_SCHEMA_UPGRADE=NO DATABASE_URL="$rollback_url" node "$RC_DIR/legacy-fixture.mjs" verify "$previous_root" "$tmp_root/legacy.json" "$tmp_root/legacy-snapshot.json"
@@ -1252,6 +1307,18 @@ fi
 if [[ "$gl_operational" == true ]]; then
   [[ "$gl_operational_historical" == PASS ]] || fail "Missing operational GL historical proof"
   gl_operational_rollback=PASS
+fi
+if [[ "$business_functions" == true ]]; then
+  [[ "$business_functions_historical" == PASS ]] || fail "Missing business function historical proof"
+  business_functions_rollback=PASS
+fi
+if [[ "$project_access" == true ]]; then
+  [[ "$project_access_historical" == PASS ]] || fail "Missing Project access historical proof"
+  project_access_rollback=PASS
+fi
+if [[ "$site_change" == true ]]; then
+  [[ "$site_change_historical" == PASS ]] || fail "Missing Site change historical proof"
+  site_change_rollback=PASS
 fi
 if [[ "$xp_billing" == true ]]; then
   xp_billing_rollback=PASS
@@ -1304,7 +1371,10 @@ node - "$RC_EVIDENCE_FILE" "$RELEASE_COMMIT" "$RC_PREVIOUS_RELEASE_COMMIT" "$RC_
   "$hr_accounting_successor" "$hr_accounting_source" "$hr_accounting_history" "$hr_accounting_rollback" \
   "$xp_billing" "$xp_billing_historical" "$xp_billing_rollback" "$xp_billing_runtime" "$(git rev-parse 'HEAD^{tree}')" \
   "$hr_allowance" "$hr_allowance_historical" "$hr_allowance_rollback" \
-  "$gl_operational" "$gl_operational_historical" "$gl_operational_rollback" <<'NODE'
+  "$gl_operational" "$gl_operational_historical" "$gl_operational_rollback" \
+  "$business_functions" "$business_functions_historical" "$business_functions_rollback" \
+  "$project_access" "$project_access_historical" "$project_access_rollback" \
+  "$site_change" "$site_change_historical" "$site_change_rollback" <<'NODE'
 const { writeFileSync } = require('node:fs');
 const [
   path, releaseCommit, previousReleaseCommit, environment, recoveryReference,
@@ -1318,6 +1388,9 @@ const [
   xpBilling,xpBillingHistorical,xpBillingRollback,xpBillingRuntime,releaseTree,
   hrAllowance,hrAllowanceHistorical,hrAllowanceRollback,
   glOperational,glOperationalHistorical,glOperationalRollback,
+  businessFunctions,businessHistorical,businessRollback,
+  projectAccess,projectAccessHistorical,projectAccessRollback,
+  siteChange,siteChangeHistorical,siteChangeRollback,
 ] = process.argv.slice(2);
 const nullable = (value) => value === '' ? null : value;
 const peelPurchasing=(mode,layer)=>{
@@ -1426,6 +1499,9 @@ writeFileSync(path, JSON.stringify({
   }} : {}),
   ...(hrAllowance==='true'?{hrAllowance:{releaseTree,migrationBlob:'35cbec6bcd7e96734ddbd79c8ea8bbb5e6d5e1b7',historicalPreservation:hrAllowanceHistorical,rollbackAbsence:hrAllowanceRollback}}:{}),
   ...(glOperational==='true'?{glOperational:{releaseTree,historicalPreservation:glOperationalHistorical,rollbackAbsence:glOperationalRollback}}:{}),
+  ...(businessFunctions==='true'?{businessFunctions:{releaseTree,historicalPreservation:businessHistorical,rollbackAbsence:businessRollback}}:{}),
+  ...(projectAccess==='true'?{projectAccess:{releaseTree,historicalPreservation:projectAccessHistorical,rollbackAbsence:projectAccessRollback}}:{}),
+  ...(siteChange==='true'?{siteChange:{releaseTree,historicalPreservation:siteChangeHistorical,rollbackAbsence:siteChangeRollback}}:{}),
   forwardOnlyNewMigrations: 'PASS',
   migrationNames: migrationList.split(',').filter(Boolean),
   freshMigration: 'PASS',

@@ -143,8 +143,8 @@ export const documentsApi = {
     apiRequest<Data<Array<Pick<DocumentType, 'id' | 'documentTypeCode' | 'documentTypeName'>>>>(
       '/documents/type-options',
     ),
-  projectDocuments: (projectId: string) =>
-    apiRequest<Data<ProjectDocument[]>>('/documents/projects/' + projectId),
+  projectDocuments: (projectId: string, signal?: AbortSignal) =>
+    apiRequest<Data<ProjectDocument[]>>('/documents/projects/' + encodeURIComponent(projectId), { cache: 'no-store', ...(signal ? { signal } : {}) }),
   uploadProjectDocument: (
     projectId: string,
     documentTypeId: string,
@@ -158,9 +158,10 @@ export const documentsApi = {
       body: form,
     });
   },
-  downloadProjectDocument: (projectId: string, documentId: string) =>
+  downloadProjectDocument: (projectId: string, documentId: string, signal?: AbortSignal) =>
     apiDownload(
-      '/documents/projects/' + projectId + '/' + documentId + '/download',
+      '/documents/projects/' + encodeURIComponent(projectId) + '/' + encodeURIComponent(documentId) + '/download',
+      { cache: 'no-store', ...(signal ? { signal } : {}) },
     ),
   setProjectDocumentActive: (
     projectId: string,
