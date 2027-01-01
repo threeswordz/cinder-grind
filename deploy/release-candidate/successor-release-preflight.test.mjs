@@ -937,7 +937,7 @@ const successorReviewBlobs = {
   'apps/api/src/subcontracts/subcontracts-certification.service.ts': 'f29cb7c997d82bbe3d59caa625b491ae236057c8',
   'apps/web/src/api/finance.ts': '06374b5c4620673a90ca67eb42bee7fd2bdafb09',
   'apps/web/src/finance/ClientFinanceWorkspace.tsx': '1e12e259fce939057938708b4e9bf8cc110fb990',
-  'deploy/release-candidate/ci-parallel-rehearsals.mjs': 'e35d6e553e4ea8cf839366db82203c6648db8c29',
+  'deploy/release-candidate/ci-parallel-rehearsals.mjs': '7cdf9a201b37f0ee9013812e41f6b51419bcf43f',
   'deploy/release-candidate/equipment-successor-preflight.test.mjs': 'e9330aa99ad33074defc105cfe38c4af5aa8e86b',
   'deploy/release-candidate/fm02-legacy-preflight.test.mjs': 'b1c0cbec1242fc064c0e8dbb555a757b10f43181',
   'deploy/release-candidate/fm02-workflow-evidence-preflight.test.mjs': '79db889effd6a669f413fcf665a8e7d72e1eeb55',
@@ -951,7 +951,7 @@ const successorReviewBlobs = {
   'deploy/release-candidate/hr-upgrade.mjs': '3e231364c70d25bcc47b3197e70c9d3c55b0e739',
   'deploy/release-candidate/legacy-fixture.mjs': '8fdabb7e2a0e729ca3413735dfea438f259ee1fc',
   'deploy/release-candidate/receiving-predecessor.mjs': 'e7051557a4e00ca1dd0f3027cfb42e497fd6e13c',
-  'deploy/release-candidate/rehearse-migration.sh': '633ef79454b4b3102c3400411f084cf5e5b72e63',
+  'deploy/release-candidate/rehearse-migration.sh': '55f69b241966f8561b7098234e2f94dd75840eeb',
   'deploy/release-candidate/schema-contract.mjs': 'bb1a703b11eec5e2e6e2ad455225ef15c6b1595c',
   'deploy/release-candidate/settlement-batch-command.test.mjs': '97e915b1fbcda539b1c89f5d591de915b10b0174',
   'deploy/release-candidate/site-issue-predecessor.mjs': '1f5a06d6ce07009db40865a9eceebf65ced6773f',
@@ -1063,7 +1063,7 @@ const successorReviewBlobs = {
   // Browser menu-animation guard (#382) merged with the split-payment fixture (#469).
   'deploy/uat/payment-r15-create-browser-fixture.tsx': 'c2cb609ac3063e8ff9696b722db5da737ec4be11',
   // One runner per historical predecessor (#382).
-  'deploy/release-candidate/ci-parallel-rehearsals.test.mjs': '4d98f141e39622786f82b9c2d0e66f197dfb615c',
+  'deploy/release-candidate/ci-parallel-rehearsals.test.mjs': '3f361db3565a071ef2cd5f37391d0853074e8b6b',
   'deploy/release-candidate/ss16-recovery-witness.mjs': '0e142a9a59ba1c76ccce3bd5bcfcaae6793c35ca',
   // Held operational Accounting layer and its release contract (#469).
   'apps/api/prisma/migrations/20261222093000_gl_operational_rule_review_queue/migration.sql': 'c6cfee43b5173352a0fa37f6f7788d4fcc1c1c92',
@@ -1607,6 +1607,11 @@ const successorReviewBlobs = {
   'apps/api/src/hr/hr-payroll-company-readiness.test.mjs': '009233e5b4d1f906e100063030732d114612ddbc',
   'apps/api/src/hr/hr-payroll-readiness-workflow.test.mjs': '411db0c95a5924a8c782a9c42ab98ce95537552c',
   'apps/api/src/hr/hr-payroll-roster-readiness.test.mjs': 'e9f8ba2783b5a1f921f60818d9d7d2baed2d2d1c',
+  // #414 RC-599-CAL-01: exact year-bound acceptance and historical evidence adaptation.
+  'apps/api/src/budget/budget.integration.spec.ts': '052d5d1ffa1c57aa1b71d080d3020886d1f390dd',
+  'deploy/uat/runtime-acceptance.mjs': '9c0b4da622cf9e3da5753dd40a0b66854f970be0',
+  'deploy/release-candidate/historical-runtime-calendar.mjs': '5bb33ce22396f0c7d2c2c40494815032c0c296bd',
+  'deploy/release-candidate/historical-runtime-calendar.test.mjs': '3a6a233c7e3aac318e6b94e175cbce2e99e1b91d',
   // #414 assignment 8259721736: ACC04 bank fixture uses a persisted live maker session.
   'deploy/uat/bank-disposable-native.test.mjs': '68cf4a0fdb7b709d37b2fee03723b8cf5a8c7164',
 };
