@@ -747,6 +747,7 @@ start_previous_runtime() {
   [[ "$ready" == "true" ]] || { cat "$tmp_root/previous-api.log"; fail "previous runtime not healthy"; }
 }
 
+historical_runtime_calendar_proof=""
 if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
   # Reuse the predecessor's API-created Employee-linked project maker after
   # restore. The technical administrator must remain unlinked and denied scope.
@@ -757,10 +758,22 @@ if [[ "$schema_mode" != "migration-aware-sql-only" ]]; then
     DATABASE_URL="$upgrade_url" node "$RC_DIR/legacy-fixture.mjs" late "$previous_root" "$tmp_root/legacy.json"
   fi
   start_previous_runtime "$upgrade_url" "$storage_root"
-  UAT_API_BASE_URL="http://127.0.0.1:$api_port/api/v1" \
-    UAT_PROJECT_MAKER_EMAIL="$recovery_reader_email" UAT_PROJECT_MAKER_PASSWORD="$recovery_reader_password" \
-    BOOTSTRAP_ADMIN_EMAIL=rc-admin@example.invalid BOOTSTRAP_ADMIN_PASSWORD='Rc-Admin-Password-2026!' \
-    node "$previous_root/deploy/uat/runtime-acceptance.mjs"
+  calendar_adapter="$(node "$RC_DIR/historical-runtime-calendar.mjs" registered "$RC_PREVIOUS_RELEASE_COMMIT")"
+  if [[ "$calendar_adapter" == YES ]]; then
+    UAT_API_BASE_URL="http://127.0.0.1:$api_port/api/v1" \
+      UAT_PROJECT_MAKER_EMAIL="$recovery_reader_email" UAT_PROJECT_MAKER_PASSWORD="$recovery_reader_password" \
+      BOOTSTRAP_ADMIN_EMAIL=rc-admin@example.invalid BOOTSTRAP_ADMIN_PASSWORD='Rc-Admin-Password-2026!' \
+      node "$RC_DIR/historical-runtime-calendar.mjs" run "$previous_root" "$RC_PREVIOUS_RELEASE_COMMIT" "$RELEASE_COMMIT" "$tmp_root/historical-runtime-calendar.json"
+    [[ -s "$tmp_root/historical-runtime-calendar.json" ]] || fail "historical calendar runtime provenance missing"
+    historical_runtime_calendar_proof="$(cat "$tmp_root/historical-runtime-calendar.json")"
+  elif [[ "$calendar_adapter" == NO ]]; then
+    UAT_API_BASE_URL="http://127.0.0.1:$api_port/api/v1" \
+      UAT_PROJECT_MAKER_EMAIL="$recovery_reader_email" UAT_PROJECT_MAKER_PASSWORD="$recovery_reader_password" \
+      BOOTSTRAP_ADMIN_EMAIL=rc-admin@example.invalid BOOTSTRAP_ADMIN_PASSWORD='Rc-Admin-Password-2026!' \
+      node "$previous_root/deploy/uat/runtime-acceptance.mjs"
+  else
+    fail "invalid historical calendar adapter disposition"
+  fi
   kill "$api_pid"
   wait "$api_pid" 2>/dev/null || true
   api_pid=""
@@ -1374,7 +1387,8 @@ node - "$RC_EVIDENCE_FILE" "$RELEASE_COMMIT" "$RC_PREVIOUS_RELEASE_COMMIT" "$RC_
   "$gl_operational" "$gl_operational_historical" "$gl_operational_rollback" \
   "$business_functions" "$business_functions_historical" "$business_functions_rollback" \
   "$project_access" "$project_access_historical" "$project_access_rollback" \
-  "$site_change" "$site_change_historical" "$site_change_rollback" <<'NODE'
+  "$site_change" "$site_change_historical" "$site_change_rollback" \
+  "$historical_runtime_calendar_proof" <<'NODE'
 const { writeFileSync } = require('node:fs');
 const [
   path, releaseCommit, previousReleaseCommit, environment, recoveryReference,
@@ -1391,6 +1405,7 @@ const [
   businessFunctions,businessHistorical,businessRollback,
   projectAccess,projectAccessHistorical,projectAccessRollback,
   siteChange,siteChangeHistorical,siteChangeRollback,
+  historicalRuntimeCalendar,
 ] = process.argv.slice(2);
 const nullable = (value) => value === '' ? null : value;
 const peelPurchasing=(mode,layer)=>{
@@ -1460,6 +1475,7 @@ writeFileSync(path, JSON.stringify({
   },
   exactCheckout: 'PASS',
   cleanTree: 'PASS',
+  ...(historicalRuntimeCalendar ? {historicalRuntimeCalendar:JSON.parse(historicalRuntimeCalendar)} : {}),
   migrationHistoryChanged: 'PASS',
   ...(schemaMode !== 'migration-aware-sql-only' ? {
     boundedSchemaContract: 'PASS',
