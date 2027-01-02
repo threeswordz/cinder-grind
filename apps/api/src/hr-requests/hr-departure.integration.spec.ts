@@ -2,6 +2,9 @@ import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
+
+import type { AuditLog } from '@prisma/client';
 
 import { NestFactory } from '@nestjs/core';
 
@@ -10,14 +13,33 @@ import { SessionService } from '../auth/session.service';
 import { chequeToday } from '../finance/payment-cheque-contract';
 import { PrismaService } from '../prisma/prisma.service';
 
-test('KOH-08 a leaving employee: returns checked, summary approved by a second person, access ends on time', async () => {
+// Compare an unordered multiset of complete payloads, preserving every event and its
+// Company, departure and actor associations. Audit row IDs/timestamps are generated
+// by the database; the two JSON payloads are compared without any normalization.
+type DepartureAuditEvent = Pick<AuditLog, 'companyId' | 'entityType' | 'entityId' | 'actorUserId' | 'action' | 'oldValues' | 'newValues'>;
+const auditEvents = (rows: readonly DepartureAuditEvent[]): DepartureAuditEvent[] =>
+  rows.map(({ companyId, entityType, entityId, actorUserId, action, oldValues, newValues }) =>
+    ({ companyId, entityType, entityId, actorUserId, action, oldValues, newValues }));
+const assertDepartureAudit = (rows: readonly DepartureAuditEvent[], expected: readonly DepartureAuditEvent[]) => {
+  const actual = auditEvents(rows);
+  assert.equal(actual.length, expected.length, 'HR departure audit contract: exact event count');
+  const matched = new Set<number>();
+  for (const event of expected) {
+    const index = actual.findIndex((row, i) => !matched.has(i) && isDeepStrictEqual(row, event));
+    assert.ok(index >= 0, 'HR departure audit contract: missing or unauthorized event/payload for ' + event.action);
+    matched.add(index);
+  }
+  assert.equal(matched.size, actual.length, 'HR departure audit contract: every event accounted for');
+};
+
+test('KOH-08 a leaving employee: returns checked, summary approved by a second person, access ends on time', async t => {
   const app = await NestFactory.create(AppModule, { logger: false, abortOnError: false });
   await app.listen(0, '127.0.0.1');
   try {
     const base = await app.getUrl(), db = app.get(PrismaService), sessions = app.get(SessionService), tag = randomUUID().slice(0, 8).toUpperCase(), key = () => randomUUID();
     const company = await db.company.create({ data: { companyCode: 'LV' + tag, companyName: 'Synthetic leaving company' } }), companyId = company.id, granter = await db.user.create({ data: { companyId, email: 'by' + tag + '@example.invalid', displayName: 'By', passwordHash: 'x' } });
-    const actor = async (label: string, codes: string[], grant = false) => {
-      const employee = await db.employee.create({ data: { companyId, employeeCode: label, employeeName: label } }), user = await db.user.create({ data: { companyId, employeeId: employee.id, email: label + tag + '@example.invalid', displayName: label, passwordHash: 'synthetic-not-a-login' } });
+    const actor = async (label: string, codes: string[], grant = false, userId?: string) => {
+      const employee = await db.employee.create({ data: { companyId, employeeCode: label, employeeName: label } }), user = await db.user.create({ data: { ...(userId ? { id: userId } : {}), companyId, employeeId: employee.id, email: label + tag + '@example.invalid', displayName: label, passwordHash: 'synthetic-not-a-login' } });
       const role = await db.role.create({ data: { companyId, roleCode: 'SYN_' + label, roleName: label } }), permissions = await db.permission.findMany({ where: { permissionCode: { in: codes } } }); assert.equal(permissions.length, codes.length);
       await db.rolePermission.createMany({ data: permissions.map(p => ({ roleId: role.id, permissionId: p.id })) }); await db.userRole.create({ data: { companyId, userId: user.id, roleId: role.id } });
       if (grant) await db.hrCompanyAccess.create({ data: { companyId, userId: user.id, category: 'employment', reasonCode: 'OWNER_APPROVED_SCOPE', updatedByUserId: granter.id } });
@@ -26,7 +48,11 @@ test('KOH-08 a leaving employee: returns checked, summary approved by a second p
       return { employeeId: employee.id, user, issued: await sessions.create(user) };
     };
     const view = 'hr.employment.view', manage = 'hr.employment.manage', access = 'hr.departure.access', approve = 'hr.departure.approve', check = 'hr.request.view';
-    const koh = await actor('KOH', [view, manage, check], true), nancy = await actor('NANCY', [view, manage, access, approve], true), store = await actor('STORE', [check]), leaver = await actor('LEAVER', [check, view, manage, access, approve], true), second = await actor('SECOND', [check]), noGrant = await actor('NOGRANT', [view, manage, access, approve]);
+    // Force the former false-positive substring in a real, assigned v4 user ID.
+    // Retain random entropy for isolation across repeated fixtures in one database.
+    const checkerId = '300' + key().slice(3);
+    assert.match(checkerId, /^300[0-9a-f]{5}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const koh = await actor('KOH', [view, manage, check], true), nancy = await actor('NANCY', [view, manage, access, approve], true), store = await actor('STORE', [check], false, checkerId), leaver = await actor('LEAVER', [check, view, manage, access, approve], true), second = await actor('SECOND', [check]), noGrant = await actor('NOGRANT', [view, manage, access, approve]);
     type Actor = typeof koh;
     const call = async (path: string, who: Actor | null, body?: unknown, expected: number | string = body === undefined ? 200 : 0, issued = who?.issued) => {
       const response = await fetch(base + '/hr' + path, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json', ...(issued ? { cookie: 'erp_session=' + issued.sessionToken, 'x-csrf-token': issued.csrfToken } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -70,7 +96,83 @@ test('KOH-08 a leaving employee: returns checked, summary approved by a second p
     const again = { ...gone, id: key() }; await call(all, koh, again); await call('/departure-checks', second); await step(again.id, nancy, 'ACCESS', 1); await call('/departure-checks', second, undefined, 401); const late = await sessions.create(second.user); await call('/departure-checks', second, undefined, 401, late);
     // Only the person who controls access can undo it; after that a new login works again.
     await step(again.id, koh, 'CANCEL', 2, { note: 'Mistake' }, 'PERMISSION_DENIED'); await step(again.id, nancy, 'CANCEL', 2, { note: 'Wrong person' }); await call('/departure-checks', second, undefined, 200, await sessions.create(second.user));
-    const log = await db.auditLog.findMany({ where: { companyId, entityType: 'HR_DEPARTURE' } }); assert.equal(log.length, 16); assert.ok(!/Lost keys|300|Keys missing/.test(JSON.stringify(log.map(row => row.newValues))), 'amounts and notes stay out of the general log');
+    const log = await db.auditLog.findMany({ where: { companyId, entityType: 'HR_DEPARTURE' } }); assert.equal(log.length, 16);
+    const event = (entityId: string, who: Actor, action: string, newValues: DepartureAuditEvent['newValues']): DepartureAuditEvent =>
+      ({ companyId, entityType: 'HR_DEPARTURE', entityId, actorUserId: who.user.id, action, oldValues: null, newValues });
+    const pastEndsAt = new Date(gone.lastDay + 'T' + gone.endTime + ':00+07:00').toISOString();
+    const expected = [
+      event(body.id, koh, 'START', { endsAt: endsAt.toISOString() }),
+      event(body.id, koh, 'ADD_CHECK', { kind: 'ASSET', checkerUserId: checkerId }),
+      event(body.id, koh, 'ADD_CHECK', { kind: 'DOCUMENT', checkerUserId: second.user.id }),
+      event(body.id, store, 'CHECK_PROBLEM', { kind: 'ASSET' }),
+      event(body.id, koh, 'REMOVE_CHECK', { kind: 'DOCUMENT' }),
+      event(body.id, nancy, 'ACCESS', { version: 2 }),
+      event(body.id, koh, 'SEND', { version: 3 }),
+      event(body.id, nancy, 'RETURN', { version: 4 }),
+      event(body.id, store, 'CHECK_CONFIRMED', { kind: 'ASSET' }),
+      event(body.id, koh, 'SEND', { version: 5 }),
+      event(body.id, nancy, 'APPROVE', { version: 6 }),
+      event(gone.id, nancy, 'START', { endsAt: pastEndsAt }),
+      event(gone.id, nancy, 'CANCEL', { version: 2 }),
+      event(again.id, koh, 'START', { endsAt: pastEndsAt }),
+      event(again.id, nancy, 'ACCESS', { version: 2 }),
+      event(again.id, nancy, 'CANCEL', { version: 3 }),
+    ];
+    // No private amounts, details, notes, reason, summary or old payloads are
+    // allowed; a UUID is accepted only where it is the actual assigned checker.
+    assert.equal(tool.checkerUserId, checkerId);
+    assertDepartureAudit(log, expected);
+    const actual = auditEvents(log);
+    const assetIndex = actual.findIndex(row => row.entityId === body.id && row.action === 'ADD_CHECK' &&
+      isDeepStrictEqual(row.newValues, { kind: 'ASSET', checkerUserId: checkerId }));
+    const sendIndex = actual.findIndex(row => row.entityId === body.id && row.action === 'SEND' &&
+      isDeepStrictEqual(row.newValues, { version: 3 }));
+    const startIndex = actual.findIndex(row => row.entityId === body.id && row.action === 'START');
+    assert.ok(assetIndex >= 0 && sendIndex >= 0 && startIndex >= 0);
+    const assetEvent = actual[assetIndex], firstEvent = actual[0], secondEvent = actual[1], firstLine = lines[0], secondLine = lines[1];
+    assert.ok(assetEvent && firstEvent && secondEvent && firstLine && secondLine);
+    assert.match(JSON.stringify(assetEvent.newValues), /300/, 'the actual assigned checker reproduces the former false positive');
+    await t.test('exact audit contract rejects injected private payloads and unauthorized events', () => {
+      // Mutate copies of the actual PostgreSQL readback only, never the database.
+      const privateChecks: [string, number, Partial<DepartureAuditEvent>][] = [
+        ['numeric private amount', sendIndex, { newValues: { version: 3, amount: 300 } }],
+        ['string private amount', sendIndex, { newValues: { version: 3, amount: firstLine.amount } }],
+        ['other fixture amount', sendIndex, { newValues: { version: 3, amount: secondLine.amount } }],
+        ['amount in permitted key', sendIndex, { newValues: { version: 300 } }],
+        ['string instead of version', sendIndex, { newValues: { version: '3' } }],
+        ['private summary detail', sendIndex, { newValues: { version: 3, detail: firstLine.detail } }],
+        ['other summary detail', sendIndex, { newValues: { version: 3, detail: secondLine.detail } }],
+        ['private check note', assetIndex, { newValues: { kind: 'ASSET', checkerUserId: checkerId, note: 'Keys missing' } }],
+        ['private return note', sendIndex, { newValues: { version: 3, note: 'Keys were found' } }],
+        ['private check detail', assetIndex, { newValues: { kind: 'ASSET', checkerUserId: checkerId, detail: tool.detail } }],
+        ['private reason', startIndex, { newValues: { endsAt: endsAt.toISOString(), reason: body.reason } }],
+        ['nested private summary', sendIndex, { newValues: { version: 3, summary: lines } }],
+        ['unexpected harmless-looking field', sendIndex, { newValues: { version: 3, extra: true } }],
+        ['missing required field', assetIndex, { newValues: { kind: 'ASSET' } }],
+        ['wrong payload type', sendIndex, { newValues: [{ version: 3 }] }],
+        ['nested permitted key', sendIndex, { newValues: { version: { value: 3 } } }],
+        ['private amount in old payload', sendIndex, { oldValues: { amount: 300 } }],
+        ['wrong action kind', assetIndex, { newValues: { kind: 'DOCUMENT', checkerUserId: checkerId } }],
+        ['malformed checker UUID', assetIndex, { newValues: { kind: 'ASSET', checkerUserId: '300-not-a-uuid' } }],
+        ['different valid checker UUID', assetIndex, { newValues: { kind: 'ASSET', checkerUserId: second.user.id } }],
+        ['private note in allowed identifier', assetIndex, { newValues: { kind: 'ASSET', checkerUserId: 'Keys missing' } }],
+        ['wrong cutoff', startIndex, { newValues: { endsAt: pastEndsAt } }],
+        ['unknown action', assetIndex, { action: 'LEAK' }],
+        ['wrong departure', assetIndex, { entityId: gone.id }],
+        ['malformed entity ID', assetIndex, { entityId: '300-not-a-uuid' }],
+        ['wrong actor', assetIndex, { actorUserId: leaver.user.id }],
+        ['wrong company', assetIndex, { companyId: key() }],
+        ['wrong entity type', assetIndex, { entityType: 'OTHER' }],
+      ];
+      for (const [label, index, change] of privateChecks) {
+        const mutated = actual.map((row, i) => i === index ? { ...row, ...change } : row);
+        assert.throws(() => assertDepartureAudit(mutated, expected), /HR departure audit contract/, label);
+      }
+      assert.throws(() => assertDepartureAudit(actual.slice(1), expected), /HR departure audit contract/, 'missing event');
+      assert.throws(() => assertDepartureAudit([...actual, firstEvent], expected), /HR departure audit contract/, 'extra event');
+      assert.throws(() => assertDepartureAudit([secondEvent, ...actual.slice(1)], expected), /HR departure audit contract/, 'duplicate replacing an event');
+      console.log('HR_DEPARTURE_AUDIT_NEGATIVE_31_PASS');
+    });
     // Approving the summary first must not strand an open login: access can still be closed afterwards.
     const third = await actor('THIRD', [check]), after = { id: key(), employeeId: third.employeeId, lastDay: '2026-01-05', endTime: '17:00', reason: 'Left' };
     await call(all, koh, after); await step(after.id, koh, 'SEND', 1, { lines: [] }); page = await step(after.id, nancy, 'APPROVE', 2); assert.deepEqual(one(page, after.id).steps, ['ACCESS']); await call('/departure-checks', third);
@@ -85,6 +187,18 @@ test('KOH-08 a leaving employee: returns checked, summary approved by a second p
     await inserted; await step(racedEnd.id, nancy, 'ACCESS', 1); release(); await direct;
     assert.ok((await db.userSession.findUniqueOrThrow({ where: { tokenHash: createHash('sha256').update(token).digest('hex') } })).expiresAt.getTime() > Date.now(), 'the stored limit was missed');
     await call('/departure-checks', raced, undefined, 401, { ...raced.issued, sessionToken: token });
+    // Check the remaining events as well, including the raced direct-session fixture.
+    const finalLog = await db.auditLog.findMany({ where: { companyId, entityType: 'HR_DEPARTURE' } });
+    assertDepartureAudit(finalLog, [
+      ...expected,
+      event(after.id, koh, 'START', { endsAt: pastEndsAt }),
+      event(after.id, koh, 'SEND', { version: 2 }),
+      event(after.id, nancy, 'APPROVE', { version: 3 }),
+      event(after.id, nancy, 'ACCESS', { version: 4 }),
+      event(racedEnd.id, koh, 'START', { endsAt: pastEndsAt }),
+      event(racedEnd.id, nancy, 'ACCESS', { version: 2 }),
+    ]);
+    console.log('HR_DEPARTURE_AUDIT_EXACT_16_AND_22_PASS');
     console.log('HR_DEPARTURE_NATIVE_PASS');
   } finally { await app.close(); }
 });
