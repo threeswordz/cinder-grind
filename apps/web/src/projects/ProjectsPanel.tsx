@@ -1,5 +1,5 @@
-import { CurrencyLabel } from '../role-ui/monetary-presentation';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { CurrencyLabel, MonetaryLocaleContext } from '../role-ui/monetary-presentation';
+import { FormEvent, useContext, useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, CardContent, MenuItem, Stack, TextField, Typography,
 } from '@mui/material';
@@ -7,6 +7,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { projectsApi, ProjectRecord } from '../api/projects';
 import { ProjectCloseoutPanel } from './ProjectCloseoutPanel';
+import { StoreCoverPanel } from './StoreCoverPanel';
+import { TeamMemberCard } from './TeamMemberCard';
+import { lastDayHasPassed, teamEndDateText, thaiToday } from './team-end-date-policy';
+import { SiteChangesPanel } from './SiteChangesPanel';
+import { canViewSiteChanges } from './site-change-policy';
 import { costControlApi } from '../api/cost-control';
 import {
   canOpenSourceLink,
@@ -48,6 +53,9 @@ export function ProjectsPanel({
   const [form, setForm] = useState(emptyProject);
   const [employeeId, setEmployeeId] = useState('');
   const [projectRole, setProjectRole] = useState('');
+  const [memberEndDate, setMemberEndDate] = useState('');
+  const teamText = teamEndDateText(useContext(MonetaryLocaleContext));
+  const memberEndPassed = lastDayHasPassed(memberEndDate, thaiToday());
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const appliedSourceProject = useRef('');
@@ -173,9 +181,12 @@ export function ProjectsPanel({
     onSuccess: refresh,
   });
   const addMember = useMutation({
-    mutationFn: () => projectsApi.addMember(selected!.id, { employeeId, projectRole }),
+    mutationFn: () => projectsApi.addMember(selected!.id, {
+      employeeId, projectRole,
+      ...(memberEndDate ? { endDate: memberEndDate } : {}),
+    }),
     onSuccess: async () => {
-      setEmployeeId(''); setProjectRole('');
+      setEmployeeId(''); setProjectRole(''); setMemberEndDate('');
       await queryClient.invalidateQueries({ queryKey: ['projects', selected?.id, 'members'] });
     },
   });
@@ -215,6 +226,7 @@ export function ProjectsPanel({
 
   return (
     <Stack spacing={3}>
+      {!selected && canViewSiteChanges(permissions, roleCodes) ? <SiteChangesPanel /> : null}
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
         <TextField label="Search Projects" value={search} onChange={(e) => setSearch(e.target.value)} fullWidth />
         <TextField select label="Status" value={active} onChange={(e) => setActive(e.target.value)} sx={{ minWidth: 180 }}>
@@ -333,6 +345,9 @@ export function ProjectsPanel({
         </Card>
       ) : null}
 
+      {selected && canViewSiteChanges(permissions, roleCodes)
+        ? <SiteChangesPanel key={selected.id} projectId={selected.id} /> : null}
+
       {selected && permissions.includes('projects.project.view') &&
         roleCodes.some(role=>['PROJECT_MANAGER','MANAGEMENT','FINANCE_MANAGER'].includes(role)) ?
         <ProjectCloseoutPanel key={selected.id} projectId={selected.id}
@@ -342,10 +357,7 @@ export function ProjectsPanel({
         <Stack spacing={2}>
           <Typography variant="h6">Project Team</Typography>
           {(members.data?.data ?? []).map((member) => (
-            <Card key={member.id} variant="outlined"><CardContent>
-              <Typography fontWeight={600}>{member.employee.employeeName} · {member.projectRole}</Typography>
-              <Typography variant="body2" color="text.secondary">{member.isActive ? 'Active' : 'Inactive'}{member.employee.jobTitle ? ' · ' + member.employee.jobTitle : ''}</Typography>
-            </CardContent></Card>
+            <TeamMemberCard key={member.id} projectId={selected.id} member={member} canManage={canManageTeam} />
           ))}
           {canManageTeam ? (
             <Stack direction={{ xs: 'column', md: 'row' }} spacing={2}>
@@ -353,9 +365,15 @@ export function ProjectsPanel({
                 {(memberOptions.data?.data ?? []).map((item) => <MenuItem key={item.id} value={item.id}>{String(item.employeeCode)} · {String(item.employeeName)}</MenuItem>)}
               </TextField>
               <TextField label="Project Role" value={projectRole} onChange={(e) => setProjectRole(e.target.value)} fullWidth />
-              <Button variant="outlined" disabled={!employeeId || !projectRole || addMember.isPending} onClick={() => addMember.mutate()}>Add Member</Button>
+              <TextField type="date" label={teamText.last} helperText={teamText.help} value={memberEndDate}
+                slotProps={{ inputLabel: { shrink: true } }} onChange={(e) => setMemberEndDate(e.target.value)} fullWidth />
+              <Button variant="outlined" sx={{ alignSelf: { md: 'flex-start' }, flexShrink: 0, minHeight: 56 }} color={memberEndPassed ? 'error' : 'primary'} disabled={!employeeId || !projectRole || addMember.isPending} onClick={() => addMember.mutate()}>{memberEndPassed ? teamText.addEnded : teamText.add}</Button>
             </Stack>
           ) : null}
+          {addMember.error ? <Alert severity="error">{addMember.error.message}</Alert> : null}
+          {canManageTeam && memberEndPassed ? <Alert severity="warning">{teamText.past}</Alert> : null}
+
+          <StoreCoverPanel key={selected.id} projectId={selected.id} />
 
           <Typography variant="h6">Project Contacts</Typography>
           {(contacts.data?.data ?? []).map((contact) => (

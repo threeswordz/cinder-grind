@@ -7,6 +7,7 @@ import {
 
 import { AuthenticatedRequest } from './auth.types';
 import { readSessionCookie } from './cookie.util';
+import { setRequestActor } from './request-actor';
 import { singleCredentialHeader } from './request-credentials';
 import { SessionService } from './session.service';
 
@@ -35,6 +36,7 @@ export class AuthGuard implements CanActivate {
     }
 
     request.auth = auth;
+    setRequestActor(auth);
     return true;
   }
 }

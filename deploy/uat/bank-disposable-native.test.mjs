@@ -40,13 +40,17 @@ test('canonical Payment approval, selected bank reconciliation, foreign scope an
   await prisma.userRole.create({data:{companyId,userId:checker.id,roleId:role.id}});
   // Match the retained Payment DB authorization contract: independent maker and checker.
   const makerRole=await prisma.role.create({data:{companyId,roleCode:'SYN_BANK_MAKER',roleName:'Synthetic maker'}});
-  const makerPermissions=await prisma.permission.findMany({where:{permissionCode:{in:['finance.payment.view','finance.payment.create','finance.payment.submit','finance.payment.cancel']}},select:{id:true}});
+  const makerCodes=['finance.payment.view','finance.payment.create','finance.payment.submit','finance.payment.cancel'];
+  const makerPermissions=await prisma.permission.findMany({where:{permissionCode:{in:makerCodes}},select:{id:true}});
   assert.equal(makerPermissions.length,4);
   await prisma.rolePermission.createMany({data:makerPermissions.map(x=>({roleId:makerRole.id,permissionId:x.id}))});
   await prisma.userRole.create({data:{companyId,userId:maker.id,roleId:makerRole.id}});
   const workflow=await prisma.approvalWorkflow.create({data:{companyId,workflowCode:'SYN_BANK_PAYMENT',entityType:'PAYMENT',workflowName:'Synthetic payment',steps:{create:{stepNo:1,stepName:'Checker',requiredApprovals:1,stepRoles:{create:{roleId:role.id}}}}}});
   const context=(actor,roleCodes=[])=>({auth:{sessionId:randomUUID(),userId:actor.id,companyId,email:actor.email,displayName:actor.displayName,roleCodes,permissions:[],csrfTokenHash:'0'.repeat(64)}});
   const makerContext=context(maker,[makerRole.roleCode]),checkerContext=context(checker,[role.roleCode]);
+  // Maker actions re-read the persisted live session and intersect these codes with the current role grants.
+  makerContext.auth.permissions=makerCodes;
+  await prisma.userSession.create({data:{id:makerContext.auth.sessionId,userId:maker.id,tokenHash:randomUUID(),csrfTokenHash:makerContext.auth.csrfTokenHash,expiresAt:new Date(Date.now()+3_600_000)}});
   const service=new PaymentService(prisma,new ProjectAccessService(prisma,new ProjectScopeService(new AuthorizationService())),new ApprovalService(prisma),new AuditService(prisma),new NumberSequenceService(prisma));
   const draft=await service.create(makerContext,project.id,{direction:'INBOUND',paymentDate:new Date('2026-12-01'),customerId:customer.id,amount:new Prisma.Decimal('90071992547409.93'),reference:'SYN-REFERENCE',createKey:randomUUID()});
   await service.submit(makerContext,draft.id,workflow.workflowCode,randomUUID());

@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 const need=v=>{if(!v)throw Error('SYNTHETIC_ONBOARDING_HOLD');};
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const SHA=/^[a-f0-9]{64}$/u,SYN=/^SYN_[A-Z0-9_]{1,46}$/u,CODE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,149}$/u;
+const code=(v,n=150)=>typeof v==='string'&&v.length<=n&&CODE.test(v);
 const text=(v,n=150)=>typeof v==='string'&&v.length>0&&v.length<=n&&v===v.trim()&&v.isWellFormed()&&v.normalize('NFC')===v&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(v);
 const shape=(v,keys)=>v&&Object.getPrototypeOf(v)===Object.prototype&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const sort=(a,b)=>a<b?-1:a>b?1:0;
@@ -20,14 +21,20 @@ function mapping(bindings){
 }
 function company(snapshot,scope){
  need(shape(snapshot,['companyCode',...tables])&&snapshot.companyCode===scope);
- const basic=(r,k)=>{need(typeof r[k]==='string'&&CODE.test(r[k])&&typeof r.isActive==='boolean');return [r[k],r.isActive];};
- const employees=rows(snapshot.employees,scope,['employeeCode','isActive'],r=>[r[0]],r=>basic(r,'employeeCode'));
- const projects=rows(snapshot.projects,scope,['projectCode','isActive'],r=>[r[0]],r=>basic(r,'projectCode'));
+ // Match canonical storage widths while retaining the mapped code grammar.
+ const basic=(r,k,max)=>{need(code(r[k],max)&&typeof r.isActive==='boolean');return [r[k],r.isActive];};
+ const employees=rows(snapshot.employees,scope,['employeeCode','isActive'],r=>[r[0]],r=>basic(r,'employeeCode',50));
+ const projects=rows(snapshot.projects,scope,['projectCode','isActive'],r=>[r[0]],r=>basic(r,'projectCode',50));
  const employee=new Map(employees),project=new Map(projects);
- const roles=rows(snapshot.roles,scope,['roleCode','isActive','permissions'],r=>[r[0]],r=>[...basic(r,'roleCode'),list(r.permissions)]);
+ const roles=rows(snapshot.roles,scope,['roleCode','isActive','permissions'],r=>[r[0]],r=>[...basic(r,'roleCode',80),list(r.permissions)]);
  const role=new Map(roles.map(r=>[r[0],r]));
+ // User.employeeId is unique in the canonical model. Within this Company
+ // census a non-null employee code identifies that same employee; neither
+ // an inactive user nor a different logical user key permits a second link.
+ const attachedEmployees=new Set();
  const users=rows(snapshot.users,scope,['userKey','employeeCode','isActive','roleCodes','effectiveRoleCodes','effectivePermissions'],r=>[r[0]],r=>{
   need(typeof r.userKey==='string'&&SYN.test(r.userKey)&&typeof r.isActive==='boolean'&&(r.employeeCode===null||employee.has(r.employeeCode)));
+  if(r.employeeCode!==null){need(!attachedEmployees.has(r.employeeCode));attachedEmployees.add(r.employeeCode);}
   const assigned=list(r.roleCodes),effective=list(r.effectiveRoleCodes),permissions=list(r.effectivePermissions);need(assigned.every(k=>role.has(k)));
   const active=r.isActive?assigned.filter(k=>role.get(k)[1]):[],union=[...new Set(active.flatMap(k=>role.get(k)[2]))].sort(sort);
   // Match the existing session-authority active-role union; supplied observed
@@ -39,7 +46,7 @@ function company(snapshot,scope){
   return [r.projectCode,r.employeeCode,r.projectRole,r.startDate,r.endDate,r.isActive];
  });
  const workflows=rows(snapshot.workflows,scope,['workflowCode','entityType','workflowName','isActive','steps'],r=>[r[0]],r=>{
-  need(typeof r.workflowCode==='string'&&CODE.test(r.workflowCode)&&typeof r.entityType==='string'&&CODE.test(r.entityType)&&text(r.workflowName)&&typeof r.isActive==='boolean'&&Array.isArray(r.steps)&&r.steps.length>0&&r.steps.length<=100);
+  need(code(r.workflowCode,80)&&code(r.entityType,100)&&text(r.workflowName)&&typeof r.isActive==='boolean'&&Array.isArray(r.steps)&&r.steps.length>0&&r.steps.length<=100);
   const steps=r.steps.map(s=>{need(shape(s,['stepNo','stepName','requiredApprovals','roleCodes'])&&Number.isSafeInteger(s.stepNo)&&text(s.stepName));const allowed=list(s.roleCodes);need(allowed.length>0&&allowed.every(k=>role.has(k)&&(!r.isActive||role.get(k)[1]))&&Number.isSafeInteger(s.requiredApprovals)&&s.requiredApprovals>=1&&s.requiredApprovals<=allowed.length);return [s.stepNo,s.stepName,s.requiredApprovals,allowed];}).sort((a,b)=>a[0]-b[0]);
   need(steps.every((s,i)=>s[0]===i+1));return [r.workflowCode,r.entityType,r.workflowName,r.isActive,steps];
  });

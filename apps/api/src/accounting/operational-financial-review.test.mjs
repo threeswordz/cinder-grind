@@ -1,3 +1,5 @@
+// The tax reconciliation tests run with these, because this file is already in the API test list.
+import './tax-ledger-reconciliation.test.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {registerHooks} from 'node:module';

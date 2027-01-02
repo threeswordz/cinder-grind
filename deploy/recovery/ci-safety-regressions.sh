@@ -10,12 +10,16 @@ env_file="${2:-}"
 
 source_url="${DATABASE_URL:?DATABASE_URL is required}"
 declare -a auth_files=()
+safety_recovery_root=''
+safety_recovery_set=''
 
 cleanup_auth_files() {
   local auth_file
   for auth_file in "${auth_files[@]:-}"; do
     [[ -n "$auth_file" ]] && rm -f "$auth_file"
   done
+  # Only the privately allocated, CI-only fixture root is ours to remove.
+  [[ -z "$safety_recovery_root" ]] || rm -rf -- "$safety_recovery_root"
 }
 trap cleanup_auth_files EXIT
 
@@ -66,7 +70,7 @@ run_restore_failure_case() {
   RESTORE_RUNTIME_UID="$(id -u)" \
   RESTORE_RUNTIME_GID="$(id -g)" \
   PRODUCTION_ENV_FILE="$production_env" \
-    bash deploy/recovery/restore-drill.sh /tmp/v10-unsafe-empty-recovery-set
+    bash deploy/recovery/restore-drill.sh "$safety_recovery_set"
 }
 
 credential_probe_url='postgresql://recovery_user:argv-secret%3Awith%5Cchars@localhost:5432/recovery_db?schema=public&connection_limit=3'
@@ -277,7 +281,18 @@ if [[ "$source_identity" != "$host_alias_identity" ]]; then
   exit 1
 fi
 
-mkdir -p /tmp/v10-unsafe-empty-recovery-set
+# The restore operator verifies the paired set before native database probes.
+# Use the real disposable CI source and capture operator, not an empty folder:
+# these negative cases must reach and assert the distinct database guards.
+test "${GITHUB_ACTIONS:-}" = true
+test "$source_url" = 'postgresql://construction_erp:construction_erp_dev_only@localhost:5432/construction_erp_recovery_ci?schema=public'
+safety_recovery_root="$(mktemp -d /tmp/v10-restore-safety.XXXXXXXX)"
+safety_recovery_set="$(
+  RECOVERY_ROOT="$safety_recovery_root" RECOVERY_SITE_OFFLINE_CONFIRMED=YES \
+    PRODUCTION_ENV_FILE="$env_file" bash deploy/recovery/create-recovery-set.sh | tail -n 1
+)"
+[[ -d "$safety_recovery_set" && "$safety_recovery_set" == "$safety_recovery_root/"* ]]
+bash deploy/recovery/verify-recovery-set.sh "$safety_recovery_set"
 expect_failure   /tmp/v10-same-database-restore.log   'restore target resolves to the source PostgreSQL database'   run_restore_failure_case "$host_alias_url" /tmp/v10-unsafe-restored-documents "$env_file"
 
 expect_failure   /tmp/v10-restore-storage-inside-source.log   'RESTORE_STORAGE_ROOT must be outside live Documents storage'   run_restore_failure_case "$schema_alias_url" "$source_storage/drill" "$env_file"
@@ -377,4 +392,6 @@ rm -rf "$external_storage"
   echo CI_KEYLESS_ARCHIVE_STREAM_POSITIVE_AND_NEGATIVE_PASS
 )
 
+# Keep these operator regressions on the existing full CI safety path.
+node --test deploy/recovery/restore-drill-isolation.test.mjs deploy/infra/r14-restore-clock.test.mjs
 echo "V1.0-B recovery safety regressions passed."

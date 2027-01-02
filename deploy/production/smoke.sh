@@ -34,6 +34,61 @@ if [[ ! -f "$web_dist/index.html" || ! -s "$web_dist/index.html" || ! -f "$web_d
   exit 1
 fi
 
+# The index and marker may be served correctly while a stale or incomplete
+# asset directory makes the application unusable. Enumerate the prepared
+# Vite bundle locally before any request; never follow links or accept paths
+# supplied by a remote response. A synthetic test fixture is not a build.
+asset_list="$scratch/assets.list"
+node - "$web_dist" > "$asset_list" <<'NODE'
+const fs = require('node:fs');
+const path = require('node:path');
+const dist = path.resolve(process.argv[2]);
+const files = [];
+let totalBytes = 0, visited = 0;
+const fail = () => { throw Error('PREPARED_WEB_ASSETS_INVALID'); };
+function walk(relative) {
+  const directory = path.join(dist, relative);
+  if (!fs.lstatSync(directory).isDirectory()) fail();
+  for (const name of fs.readdirSync(directory).sort()) {
+    if (++visited > 1024 || relative.split('/').length > 16) fail();
+    // Vite's hashed filenames use safe path components. Restrict each
+    // component so it cannot introduce escaping, query or fragment syntax.
+    if (!/^[A-Za-z0-9._-]+$/.test(name) || name === '.' || name === '..') fail();
+    const child = relative + '/' + name;
+    const stat = fs.lstatSync(path.join(dist, child));
+    if (stat.isDirectory()) walk(child);
+    else {
+      if (!stat.isFile() || !Number.isSafeInteger(stat.size) || stat.size < 0) fail();
+      files.push({ child, size: stat.size });
+      totalBytes += stat.size;
+      // Keep a no-write smoke bounded. Fail visibly rather than silently
+      // truncating the census or downloading unbounded bytes.
+      if (files.length > 512 || totalBytes > 256 * 1024 * 1024) fail();
+    }
+  }
+}
+try {
+  if (!fs.lstatSync(dist).isDirectory() ||
+      !fs.lstatSync(path.join(dist, 'index.html')).isFile() ||
+      !fs.lstatSync(path.join(dist, 'release.json')).isFile()) fail();
+  walk('assets');
+  const index = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  const entry = [...index.matchAll(/<script\b[^>]*>/gi)].some(([tag]) => {
+    const src = /(?:^|\s)src\s*=\s*(['"])(\/assets\/[A-Za-z0-9._/-]+)\1/i.exec(tag)?.[2];
+    return src && /\.m?js$/.test(src) && files.some(f => '/' + f.child === src);
+  });
+  if (!entry) fail();
+  files.sort((a, b) => a.child < b.child ? -1 : a.child > b.child ? 1 : 0);
+  for (const { child, size } of files) {
+    // NUL-delimited values preserve exact names without shell evaluation.
+    process.stdout.write(child + '\0' + Math.max(1, size) + '\0');
+  }
+} catch {
+  process.stderr.write('Prepared web asset inventory is missing, unsafe or outside smoke bounds.\n');
+  process.exitCode = 1;
+}
+NODE
+
 echo "Checking HTTPS health endpoint: $api_base/health"
 health_status="$(smoke_get 65536 "$health_body" "$api_base/health")"
 if [[ ! "$health_status" =~ ^2[0-9][0-9]$ ]]; then
@@ -89,5 +144,21 @@ if [[ ! "$release_status" =~ ^2[0-9][0-9]$ ]] || ! cmp -s "$release_body" "$expe
   exit 1
 fi
 
+# Verify all built bundle bytes, including lazy chunks and styles, through
+# HTTPS GET only. Exact local size bounds each response; cmp rejects a stale
+# equal-sized response as well. The server must not redirect this request.
+asset_body="$scratch/asset"
+asset_count=0
+while IFS= read -r -d '' asset_path && IFS= read -r -d '' asset_limit; do
+  asset_status="$(smoke_get "$asset_limit" "$asset_body" "$web_base/$asset_path")"
+  if [[ ! "$asset_status" =~ ^2[0-9][0-9]$ ]] || ! cmp -s "$asset_body" "$web_dist/$asset_path"; then
+    echo "Served web asset does not match the prepared release bundle." >&2
+    exit 1
+  fi
+  asset_count=$((asset_count + 1))
+done < "$asset_list"
+[[ "$asset_count" -gt 0 ]]
+echo "Verified $asset_count prepared web bundle assets over HTTPS."
+
 echo "Production transport/process smoke checks passed."
-echo "API reported the expected compiled release identity; served web index and marker match the prepared checkout."
+echo "API reported the expected compiled release identity; served web index, marker and bundle assets match the prepared checkout."

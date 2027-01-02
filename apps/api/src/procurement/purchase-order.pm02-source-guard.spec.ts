@@ -130,6 +130,8 @@ test('PM02 final approval rechecks current demand, supplier and Project in the a
       if (scenario === 'other-project') changed.purchaseRequest.projectId = 'other';
       if (scenario === 'rejected') changed.purchaseRequest.approvalInstance.approvalState = 'REJECTED';
       let finalChecks = 0, committed = 0, audits = 0, commercialReads = 0;
+      let transactions = 0;
+      let isolation: unknown, approvalClient: unknown;
       const tx = {
         purchaseOrder: { findFirst: async () => ({
           ...order,
@@ -147,6 +149,14 @@ test('PM02 final approval rechecks current demand, supplier and Project in the a
         purchaseOrder: { findFirst: async () => order },
         purchaseRequestLine: { findMany: async () => [active()] },
         supplier: { findFirst: async () => ({ id: order.supplierId }) },
+        // The service's outer approval-and-audit transaction. Its reads are the
+        // changed rows on `tx`; the rows above are only the preflight view.
+        $transaction: async (fn: (client: typeof tx) => Promise<unknown>,
+          options?: { isolationLevel?: Prisma.TransactionIsolationLevel }) => {
+          transactions++;
+          isolation = options?.isolationLevel;
+          return fn(tx);
+        },
       } as unknown as PrismaService;
       const access = { assertAccess: async (_auth: unknown, id: string, db?: unknown) => {
         assert.equal(id, projectId);
@@ -156,10 +166,13 @@ test('PM02 final approval rechecks current demand, supplier and Project in the a
         }
       } } as unknown as ProjectAccessService;
       const approvals = { approve: async (_id: string, _auth: unknown, _maker: string,
-        _comment: unknown, callback: (client: typeof tx) => Promise<void>) => {
+        _comment: unknown, callback: (client: typeof tx) => Promise<void>,
+        transaction: typeof tx) => {
         // Deliberately emulate the final-approval transaction callback boundary;
         // this is a service seam, not a native concurrency or rollback test.
-        await callback(tx);
+        // As in ApprovalService, the callback gets the caller's transaction.
+        approvalClient = transaction;
+        await callback(transaction);
         committed++;
         throw Error('UNEXPECTED_APPROVAL_COMMIT');
       } } as unknown as ApprovalService;
@@ -171,6 +184,9 @@ test('PM02 final approval rechecks current demand, supplier and Project in the a
       await assert.rejects(() => service.approve({ auth }, orderId), (error: unknown) =>
         (error instanceof ConflictException || error instanceof ForbiddenException) &&
         (error.getResponse() as {code?: string}).code === expected);
+      assert.equal(transactions, 1);
+      assert.equal(isolation, Prisma.TransactionIsolationLevel.Serializable);
+      assert.equal(approvalClient, tx);
       assert.equal(finalChecks, 1);
       assert.equal(committed, 0);
       assert.equal(audits, 0);

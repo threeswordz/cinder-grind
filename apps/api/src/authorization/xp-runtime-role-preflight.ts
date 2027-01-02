@@ -16,6 +16,9 @@ WITH
   api_functions(signature, required_execute) AS (VALUES
     ('public.xp_authority_epoch_shared(uuid)',true),
     ('public.xp_authority_epoch_advance(uuid)',true),
+    ('public.xp_session_effective_expiry(uuid,uuid,uuid)',true),
+    ('public.xp_access_cutoff_bind(uuid,uuid,uuid)',true),
+    ('public.hr_departure_relink_cap()',false),('public.hr_departure_confirm_hold()',false),
     ('public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)',true),
     ('public.xp_check_origin_record(uuid,uuid,uuid,uuid,uuid,text[],text[],uuid[])',false),
     ('public.xp_authority_epoch_provision()',false),
@@ -73,6 +76,16 @@ WITH
     ('stock_transactions','INSERT'),
     ('material_uom_effect_pins','INSERT')
   ),
+  -- Login rate limiting and invoker-rights session/payment guards added by #590.
+  -- These are minimum effective privileges, not new business grants.
+  login_payment_operations(name, privilege) AS (VALUES
+    ('login_rate_limit_buckets','SELECT'),('login_rate_limit_buckets','INSERT'),
+    ('login_rate_limit_buckets','UPDATE'),('login_rate_limit_buckets','DELETE'),
+    ('hr_departures','SELECT'),('ledger_entries','SELECT'),('payment_cheques','SELECT'),
+    ('payment_plan_instalments','SELECT'),('payment_plans','SELECT'),
+    ('supplier_advance_events','SELECT'),('supplier_advances','SELECT')
+  ),
+  login_payment_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid, privilege FROM login_payment_operations),
   operation_oids AS (SELECT pg_catalog.to_regclass('public.'||name) AS oid, privilege FROM shared_operations),
   function_oids AS (SELECT signature, required_execute, pg_catalog.to_regprocedure(signature) AS oid FROM api_functions),
   table_oids AS (SELECT name, pg_catalog.to_regclass('public.'||name) AS oid FROM protected_tables),
@@ -89,6 +102,8 @@ WITH
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_immutable', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.xp_receiving_check_invalidations'), 'xp_check_invalidation_no_truncate', 'public.xp_check_proof_immutable()'
     UNION ALL SELECT pg_catalog.to_regclass('public.audit_logs'), 'xp_security_audit_immutable', 'public.xp_security_audit_immutable()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.users'), 'hr_departure_relink_cap', 'public.hr_departure_relink_cap()'
+    UNION ALL SELECT pg_catalog.to_regclass('public.hr_departures'), 'hr_departure_confirm_hold', 'public.hr_departure_confirm_hold()'
     UNION ALL SELECT oid, 'xp_root_stage_hold', 'public.xp_root_stage_hold()' FROM dormant_root_oids
     UNION ALL SELECT oid, 'xp_root_stage_no_truncate', 'public.xp_root_stage_hold()' FROM dormant_root_oids
     UNION ALL SELECT pg_catalog.to_regclass('public.receiving_deliveries'), 'xp_root_legacy_child_hold', 'public.xp_root_legacy_child_hold()'
@@ -166,6 +181,9 @@ SELECT
   NOT EXISTS (SELECT 1 FROM operation_oids WHERE oid IS NULL
     OR NOT pg_catalog.has_table_privilege(session_user,oid,privilege)
     OR pg_catalog.has_table_privilege(session_user,oid,privilege||' WITH GRANT OPTION')) AS "sharedOperationAccess",
+  NOT EXISTS (SELECT 1 FROM login_payment_oids WHERE oid IS NULL
+    OR NOT pg_catalog.has_table_privilege(session_user,oid,privilege)
+    OR pg_catalog.has_table_privilege(session_user,oid,privilege||' WITH GRANT OPTION')) AS "loginPaymentAccess",
   NOT pg_catalog.has_table_privilege(session_user,'public.audit_logs','UPDATE,DELETE,TRUNCATE,TRIGGER')
     AND NOT pg_catalog.has_any_column_privilege(session_user,'public.audit_logs','UPDATE') AS "auditAppendOnly",
   NOT EXISTS (SELECT 1 FROM function_oids f WHERE f.oid IS NULL
@@ -197,6 +215,7 @@ SELECT
     -- UPDATE 16, TRUNCATE 32). The same function with fewer events is drift.
     AND CASE
       WHEN e.name='xp_root_stage_hold' THEN t.tgtype=31 AND t.tgqual IS NULL
+      WHEN e.name IN ('hr_departure_relink_cap','hr_departure_confirm_hold') THEN t.tgtype=17 AND t.tgqual IS NOT NULL
       WHEN e.name='xp_root_stage_no_truncate' THEN t.tgtype=34 AND t.tgqual IS NULL
       WHEN e.name IN ('xp_root_check_final_proof','xp_gr_ledger_final_proof','xp_po_allocation_final_proof')
         THEN t.tgtype=29 AND t.tgqual IS NULL AND t.tgdeferrable AND t.tginitdeferred
@@ -216,7 +235,7 @@ SELECT
 
 export const xpRuntimeRoleChecks = [
   'safeLogin','noTriggerBypass','noMembership','notOwner','noDdl','protectedTables',
-  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','auditAppendOnly','functionPrivileges','privateCheckHold','triggersEnabled',
+  'authorityTableGuards','dormantRootReadHold','dormantAllocationHold','authorityReadAccess','sharedOperationAccess','loginPaymentAccess','auditAppendOnly','functionPrivileges','privateCheckHold','triggersEnabled',
 ] as const;
 type Check = typeof xpRuntimeRoleChecks[number];
 type RoleCheckRow = Record<Check, boolean>;

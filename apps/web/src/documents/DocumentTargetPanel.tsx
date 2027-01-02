@@ -16,6 +16,8 @@ import {
   DocumentTargetType,
   documentsApi,
 } from '../api/documents';
+import { WbsActivityDocumentWorkspace } from './WbsActivityDocumentWorkspace';
+import { filterTargetChoices, isWbsActivityType, scopeKey, targetWorkspaceState } from './wbs-activity-document-policy';
 
 function formatBytes(value: number): string {
   if (value < 1024) return value + ' B';
@@ -23,23 +25,33 @@ function formatBytes(value: number): string {
   return (value / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-export function DocumentTargetPanel({
-  projectId,
-  canUpload,
-  canArchive,
-  fixedTarget,
-}: {
+type DocumentTargetPanelProps = {
   projectId: string;
   canUpload: boolean;
   canArchive: boolean;
   fixedTarget?: { entityType: DocumentTargetType; id: string; title: string };
-}) {
+};
+
+export function DocumentTargetPanel(props: DocumentTargetPanelProps) {
+  // A generic project switch must discard the old target and intake draft.
+  // Preserve fixed-target and transaction-specific workflows.
+  return <DocumentTargetPanelBody key={props.fixedTarget ? 'fixed' : 'generic:' + props.projectId} {...props} />;
+}
+
+function DocumentTargetPanelBody({
+  projectId,
+  canUpload,
+  canArchive,
+  fixedTarget,
+}: DocumentTargetPanelProps) {
   const queryClient = useQueryClient();
   const [selectedType, setEntityType] =
     useState<DocumentTargetType>('WBS');
   const [selectedId, setEntityId] = useState('');
   const entityType = fixedTarget?.entityType ?? selectedType;
   const entityId = fixedTarget?.id ?? selectedId;
+  const [targetSearch, setTargetSearch] = useState('');
+  const wbsActivityType = !fixedTarget && isWbsActivityType(entityType) ? entityType : null;
   const [documentTypeId, setDocumentTypeId] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -68,7 +80,7 @@ export function DocumentTargetPanel({
     ],
     queryFn: () =>
       documentsApi.targetDocuments(projectId, entityType, entityId),
-    enabled: Boolean(projectId && entityId),
+    enabled: Boolean(projectId && entityId && !wbsActivityType),
     ...(fixedTarget ? { retry: false, gcTime: 0, refetchOnWindowFocus: 'always' as const } : {}),
   });
   const current = targetDocuments.isSuccess && !targetDocuments.isFetching && !targetDocuments.isPaused;
@@ -76,7 +88,7 @@ export function DocumentTargetPanel({
   const typeOptions = useQuery({
     queryKey: ['documents', 'type-options'],
     queryFn: documentsApi.typeOptions,
-    enabled: canUpload,
+    enabled: canUpload && !wbsActivityType,
   });
 
   const targetChoices = useMemo(() => {
@@ -181,6 +193,18 @@ export function DocumentTargetPanel({
       label: row.variationNumber + ' · ' + row.state,
     }));
   }, [entityType, options.data?.data]);
+
+  const currentOptions = options.isSuccess && !options.isFetching && !options.isPaused;
+  const workspace = wbsActivityType
+    ? targetWorkspaceState(projectId, wbsActivityType, entityId, targetChoices, currentOptions)
+    : undefined;
+  const matchingTarget = workspace?.target;
+  const shownChoices = wbsActivityType
+    ? filterTargetChoices(currentOptions ? targetChoices : [], targetSearch, entityId)
+    : targetChoices;
+  const scope = workspace?.scope;
+  const [busyScope, setBusyScope] = useState<string | null>(null);
+  const workspaceBusy = Boolean(scope && busyScope === scopeKey(scope));
 
   const upload = useMutation({
     mutationFn: () =>
@@ -288,6 +312,7 @@ export function DocumentTargetPanel({
           onChange={(event) => {
             setEntityType(event.target.value as DocumentTargetType);
             setEntityId('');
+            setTargetSearch('');
           }}
           sx={{ minWidth: 180 }}
         >
@@ -315,23 +340,41 @@ export function DocumentTargetPanel({
           <MenuItem value="SUBCONTRACT_CERTIFICATION">Subcontract Certification</MenuItem>
           <MenuItem value="SUBCONTRACT_VARIATION">Subcontract Variation</MenuItem>
         </TextField>
+        {wbsActivityType && <TextField label="Find target by code or name" value={targetSearch} onChange={event => setTargetSearch(event.target.value)} />}
         <TextField
           select
           label={entityType.replaceAll('_', ' ')}
-          value={entityId}
+          value={wbsActivityType && !matchingTarget ? '' : entityId}
+          disabled={Boolean(wbsActivityType && !currentOptions)}
           onChange={(event) => setEntityId(event.target.value)}
           sx={{ flexGrow: 1 }}
         >
           <MenuItem value="">Select target</MenuItem>
-          {targetChoices.map((target) => (
+          {shownChoices.map((target) => (
             <MenuItem key={target.id} value={target.id}>
               {target.label}
             </MenuItem>
           ))}
         </TextField>
       </Stack>
+      {wbsActivityType && <Stack direction="row" spacing={1} alignItems="center">
+        <Button disabled={options.isFetching || workspaceBusy} onClick={() => void options.refetch()}>Refresh targets</Button>
+        {options.isFetching && <CircularProgress size={20} aria-label="Loading targets" />}
+      </Stack>}
+      {wbsActivityType && (options.isError || options.isPaused) && <Alert severity="error">Unable to confirm current project targets. Refresh targets before selecting one.</Alert>}
+      {wbsActivityType && currentOptions && entityId && !matchingTarget && <Alert severity="warning">The previous target is no longer available. Select a current target.</Alert>}
+      {wbsActivityType && currentOptions && !shownChoices.length && <Alert severity="info">No matching targets.</Alert>}
       </>}
 
+      {wbsActivityType ? (
+        scope && workspace ? <WbsActivityDocumentWorkspace
+          key={scopeKey(scope)} scope={scope}
+          targetLabel={matchingTarget?.label ?? 'Selected target'}
+          targetConfirmed={workspace.confirmed} targetUnavailable={workspace.unavailable}
+          onBusyChange={busy => setBusyScope(previous => busy ? scopeKey(scope) : previous === scopeKey(scope) ? null : previous)}
+          canUpload={canUpload} canArchive={canArchive}
+        /> : null
+      ) : <>
       {fixedTarget && <Button sx={{ alignSelf: 'flex-start' }} disabled={targetDocuments.isFetching}
         onClick={() => void targetDocuments.refetch()}>Refresh documents</Button>}
       {fixedTarget && targetDocuments.isFetching && <CircularProgress size={20} aria-label="Loading documents" />}
@@ -439,6 +482,7 @@ export function DocumentTargetPanel({
           </CardContent>
         </Card>
       ) : null}
+      </>}
     </Stack>
   );
 }

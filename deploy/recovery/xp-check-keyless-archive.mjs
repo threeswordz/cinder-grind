@@ -1,3 +1,4 @@
+import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {createInterface} from 'node:readline';
 
@@ -18,7 +19,9 @@ export async function assertKeylessArchiveListing(lines){
  }
  if(!archiveHeader||objects===0||forbidden)throw Error('XP_CHECK_ARCHIVE_HOLD');
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+// import.meta.url is symlink-resolved, so resolve argv too. A literal match
+// silently skipped the whole check, and exit 0, through a symlinked checkout.
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  try{await assertKeylessArchiveListing(createInterface({input:process.stdin,crlfDelay:Infinity}));}
  catch{console.error('XP_CHECK_ARCHIVE_HOLD');process.exitCode=1;}
 }

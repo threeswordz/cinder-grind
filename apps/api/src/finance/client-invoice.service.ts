@@ -306,10 +306,10 @@ export class ClientInvoiceService {
       detail: 'Client Invoice requires an active same-Company Project and Customer.',
     });
 
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [{ companyId: context.auth.companyId, entityType: 'CLIENT_INVOICE', sequenceCode: 'CLIENT_INVOICE', formatTemplate: 'CIYYMM-###', resetRule: 'MONTHLY', nextValue: 1 }],
       skipDuplicates: true,
-    });
+    }));
 
     try {
       return await this.prisma.$transaction(async (tx) => {

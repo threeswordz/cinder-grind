@@ -10,6 +10,8 @@ GRANT EXECUTE ON FUNCTION
   public.xp_authority_epoch_advance(uuid),
   public.xp_check_security_invalidate(uuid,uuid,uuid,uuid,public.xp_check_security_scope)
 TO :"runtime_login";
+GRANT EXECUTE ON FUNCTION public.xp_session_effective_expiry(uuid,uuid,uuid) TO :"runtime_login";
+GRANT EXECUTE ON FUNCTION public.xp_access_cutoff_bind(uuid,uuid,uuid) TO :"runtime_login";
 GRANT INSERT ON
   public.activities, public.activity_dependencies, public.activity_progress,
   public.activity_types, public.approval_actions, public.approval_instances,
@@ -112,6 +114,13 @@ GRANT SELECT ON
   public.user_roles, public.user_sessions, public.users, public.warehouses, public.wbs_elements,
   public.working_calendar_exceptions, public.working_calendar_weekdays, public.working_calendars,
   public.xp_receiving_check_invalidations, public.xp_receiving_check_origins
+TO :"runtime_login";
+-- Ordinary payments first check for a live cheque, a deposit, an instalment plan
+-- and a posted ledger entry; every login checks for a confirmed departure.
+-- Read only: this journey does not use those functions.
+GRANT SELECT ON
+  public.hr_departures, public.ledger_entries, public.payment_cheques, public.payment_plan_instalments,
+  public.payment_plans, public.supplier_advance_events, public.supplier_advances
 TO :"runtime_login";
 -- The legacy THB guards take share locks on these source rows.
 -- PostgreSQL needs UPDATE privilege on one column to take the lock.

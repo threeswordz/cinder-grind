@@ -19,6 +19,7 @@ import { supplierInvoiceReviewPin, supplierInvoiceReviewReplayPayload } from './
 import { approvedInvoicePaymentWhere } from './supplier-payment-evidence';
 import { withXpAuthorityRead } from '../authorization/xp-authority-transaction';
 import { PrismaService } from '../prisma/prisma.service';
+import { assertInvoiceNotHeld } from './supplier-invoice-hold-contract';
 import { ProjectAccessService } from '../projects/project-access.service';
 
 type AuditContext = {
@@ -900,6 +901,7 @@ export class FinanceService {
           throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
         }
         this.assertDraft(current.state);
+        await assertInvoiceNotHeld(tx, context.auth.companyId, invoiceId);
         if (current.items.length === 0) {
           throw new UnprocessableEntityException({
             code: 'SUPPLIER_INVOICE_LINES_REQUIRED',
@@ -990,6 +992,7 @@ export class FinanceService {
           throw new ConflictException({ code: 'SUPPLIER_INVOICE_REVIEW_STALE', detail: 'Refresh and review the current invoice before acting.' });
         }
         this.assertSubmitted(current);
+        await assertInvoiceNotHeld(tx, context.auth.companyId, invoiceId);
         await this.lockInvoiceSources(tx, current);
         await this.revalidateInvoiceSources(tx, current);
         await this.approvals.approve(
@@ -1425,7 +1428,7 @@ export class FinanceService {
   }
 
   private async ensureInvoiceSequence(companyId: string) {
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [{
         companyId,
         entityType: 'SUPPLIER_INVOICE',
@@ -1435,7 +1438,7 @@ export class FinanceService {
         nextValue: 1,
       }],
       skipDuplicates: true,
-    });
+    }));
   }
 
   private async claimReplay(

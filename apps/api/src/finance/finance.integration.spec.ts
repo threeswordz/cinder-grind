@@ -17,6 +17,7 @@ import { ApprovalService } from '../approval/approval.service';
 import { AuditService } from '../audit/audit.service';
 import { randomOpaqueToken, sha256Hex } from '../auth/crypto.util';
 import { AuthenticatedUserContext } from '../auth/auth.types';
+import { SessionService } from '../auth/session.service';
 import { AuthorizationService } from '../authorization/authorization.service';
 import { ProjectScopeService } from '../authorization/project-scope.service';
 import { REQUIRED_PERMISSIONS_KEY } from '../authorization/permissions.decorator';
@@ -2632,7 +2633,9 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       audit,
       numbers,
     );
-    const makerAuth = auth(company.id, maker.id, [], []);
+    const sessions = new SessionService(prisma);
+    const makerAuth: AuthenticatedUserContext = (await sessions.resolve((await sessions.create(maker)).sessionToken))!;
+    assert.ok(makerAuth);
     const makerApproverAuth = auth(
       company.id,
       maker.id,
@@ -2645,7 +2648,13 @@ test('V0.6-C Payments preserve Project scope, settlement ceilings, idempotency a
       [role.roleCode],
       [],
     );
-    const outsiderAuth = auth(company.id, outsider.id, [], []);
+    const outsiderRole = await prisma.role.create({ data: { companyId: company.id, roleCode: 'FINC_OUTSIDER_' + suffix, roleName: 'Finance C Outsider' } });
+    const outsiderPaymentRights = await prisma.permission.findMany({ where: { permissionCode: { in: ['finance.payment.view', 'finance.payment.create'] } } });
+    assert.equal(outsiderPaymentRights.length, 2);
+    await prisma.rolePermission.createMany({ data: outsiderPaymentRights.map(permission => ({ roleId: outsiderRole.id, permissionId: permission.id })) });
+    await prisma.userRole.create({ data: { companyId: company.id, userId: outsider.id, roleId: outsiderRole.id } });
+    const outsiderAuth: AuthenticatedUserContext = (await sessions.resolve((await sessions.create(outsider)).sessionToken))!;
+    assert.ok(outsiderAuth);
     const sysAdminAuth = auth(company.id, outsider.id, ['SYS_ADMIN'], []);
 
     const supplierDraft = await supplierFinance.createInvoice(

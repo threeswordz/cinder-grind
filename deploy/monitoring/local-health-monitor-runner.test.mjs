@@ -58,7 +58,10 @@ const tick=(config,expectedRevision,extra={})=>runLocalHealthMonitor({...config,
 const bytes=dir=>readFile(join(dir,stateFile),'utf8');
 const args=(c,mode,rev)=>['--synthetic',mode,c.stateDir,c.origin,c.expectedRelease.commit,c.expectedRelease.tree,c.backupCopy.root,c.backupCopy.receiptSha256,c.backupCopy.expectedFingerprint,...(rev===undefined?[]:[String(rev)])];
 async function launch(c,mode,rev,rest=[]){
- const child=spawn(process.execPath,[cli,...args(c,mode,rev),...rest],{stdio:['ignore','pipe','pipe']});
+ return launchCommand(cli,[...args(c,mode,rev),...rest]);
+}
+async function launchCommand(entry,argv){
+ const child=spawn(process.execPath,[entry,...argv],{stdio:['ignore','pipe','pipe']});
  let stdout='',stderr='';child.stdout.setEncoding('utf8').on('data',x=>stdout+=x);child.stderr.setEncoding('utf8').on('data',x=>stderr+=x);
  return {child,done:once(child,'close').then(([code,signal])=>({code,signal,result:stdout?JSON.parse(stdout):null,stderr}))};
 }
@@ -91,6 +94,31 @@ test('actual pinned ciphertext tamper opens backup incident; identical verified 
  const p=join(backupCopy.root,'database.enc'),original=await readFile(p);
  await writeFile(p,'TAMPERED');r=await tick(config,1);assert.equal(r.conditions.backup.code,'FRESHNESS_COPY_UNVERIFIED');assert.equal(r.conditions.backup.incident.openedRevision,2);
  await writeFile(p,original);r=await tick(config,2);assert.equal(r.status,'SYNTHETIC_RECOVERED');assert.deepEqual(r.recoveredOnLastObservation,['backup']);assert.equal(r.copyPinReplacedOnLastObservation,false);noLeak(r,config);
+}));
+test('canonical and symlink CLI entry share the exact lifecycle and fail closed for invalid input',()=>fixture(async({config,root,stateDir,control})=>{
+ const alias=join(root,'monitor-link.mjs');await symlink(cli,alias);
+ let p=await (await launch(config,'run',0)).done;
+ assert.equal(p.code,0);assert.equal(p.result.status,'SYNTHETIC_HEALTH_VERIFIED');assert.equal(p.result.revision,1);
+ p=await (await launchCommand(alias,args(config,'run',1))).done;
+ assert.equal(p.code,0);assert(p.result,'symlink CLI must emit its observation');assert.equal(p.result.status,'SYNTHETIC_HEALTH_VERIFIED');assert.equal(p.result.revision,2);
+ noLeak(p.result,config);assert.equal(p.stderr,'');
+ const prior=await bytes(stateDir),count=control.requests;
+ for(const entry of [cli,alias]){
+  const invalid=args(config,'run',2);invalid[0]='--not-synthetic';
+  p=await (await launchCommand(entry,invalid)).done;
+  assert.equal(p.code,1);assert.equal(p.result.status,'SYNTHETIC_HOLD');assert.equal(p.result.code,'MONITOR_INPUT_INVALID');
+  noLeak(p.result,config);assert.equal(p.stderr,'');
+  assert.equal(control.requests,count);assert.equal(await bytes(stateDir),prior);assert.deepEqual(await readdir(stateDir),[stateFile]);
+ }
+}));
+test('import-only entry with complete CLI arguments never probes, prints, or writes',()=>fixture(async({config,root,stateDir,control})=>{
+ const wrapper=join(root,'import-only.mjs');
+ await writeFile(wrapper,'import '+JSON.stringify(new URL('./local-health-monitor-runner.mjs',import.meta.url).href)+';\n',{mode:0o600});
+ const p=await (await launchCommand(wrapper,args(config,'run',0))).done;
+ assert.equal(p.code,0);assert.equal(p.result,null);assert.equal(p.stderr,'');
+ const evaluated=await (await launchCommand('--input-type=module',['--eval',await readFile(wrapper,'utf8')])).done;
+ assert.equal(evaluated.code,0);assert.equal(evaluated.result,null);assert.equal(evaluated.stderr,'');
+ assert.equal(control.requests,0);assert.deepEqual(await readdir(stateDir),[]);
 }));
 test('stale 24h copy stays open; ordinary retry refuses repin; explicit CAS replacement needs old pins and fresh new proof',()=>fixture(async({config,root,stateDir,control})=>{
  let r=await tick(config,0);assert.equal(r.conditions.backup.code,'FRESHNESS_24H_EXCEEDED');assert.equal(r.conditions.backup.incident.openedRevision,1);

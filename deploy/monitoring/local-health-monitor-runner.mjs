@@ -10,7 +10,7 @@
 // An interrupted process may leave a lock/pending file. Fail closed and retain
 // it: only the operator can establish writer death and inspect private custody.
 import {createHash} from 'node:crypto';
-import {constants as C} from 'node:fs';
+import {constants as C,realpathSync} from 'node:fs';
 import {open,lstat,realpath,readdir,rename,link,unlink} from 'node:fs/promises';
 import {join,resolve,relative,isAbsolute} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -222,7 +222,13 @@ export async function readLocalHealthMonitor(input){
   });
  }catch(e){return hold(e?.message);}
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+// Resolve the entry just as the canonical recovery CLIs do. Imports may
+// have no on-disk argv[1] (e.g. node --eval); never run the CLI on import.
+function isCliEntry(){
+ try{return Boolean(process.argv[1])&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url;}
+ catch{return false;}
+}
+if(isCliEntry()){
  const [flag,mode,stateDir,origin,commit,tree,root,receiptSha256,expectedFingerprint,rev,oldRoot,oldReceipt,oldFingerprint,...extra]=process.argv.slice(2);
  let result=hold('MONITOR_INPUT_INVALID');
  const args={synthetic:flag==='--synthetic',stateDir,origin,expectedRelease:{commit,tree},backupCopy:{root,receiptSha256,expectedFingerprint}};

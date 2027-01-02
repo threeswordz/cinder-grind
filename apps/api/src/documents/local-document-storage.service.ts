@@ -6,10 +6,11 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { DocumentStorage, StoredDocument } from './document-storage';
+import { copyPrivateDocumentFile, readRegularDocumentBytes, removeRegularDocumentFile, writePrivateDocumentBytes } from './private-document-io';
 
 @Injectable()
 export class LocalDocumentStorage extends DocumentStorage {
@@ -32,10 +33,10 @@ export class LocalDocumentStorage extends DocumentStorage {
       const deploymentId = process.env.STORAGE_DEPLOYMENT_ID;
       if (!deploymentId) throw new Error('missing storage deployment identity');
       await access(this.root, constants.R_OK | constants.W_OK);
-      const sentinel = await readFile(
+      const sentinel = (await readRegularDocumentBytes(
         path.join(this.root, '.construction-erp-storage-ready'),
-        'utf8',
-      );
+        1024,
+      )).toString('utf8');
       if (sentinel.trim() !== `construction-erp-production-storage-v1:${deploymentId}`) {
         throw new Error('invalid sentinel');
       }
@@ -90,25 +91,15 @@ export class LocalDocumentStorage extends DocumentStorage {
   async put(bytes: Buffer): Promise<StoredDocument> {
     await this.assertReady();
     const storageKey = randomUUID();
-    await writeFile(this.resolveKey(storageKey), bytes, { flag: 'wx' });
+    await writePrivateDocumentBytes(this.resolveKey(storageKey), bytes);
     return { storageProvider: 'LOCAL', storageKey };
   }
 
   async putFile(sourcePath: string): Promise<StoredDocument> {
     await this.assertReady();
     const storageKey = randomUUID();
-    const target = this.resolveKey(storageKey);
-    try {
-      await copyFile(sourcePath, target, constants.COPYFILE_EXCL);
-      return { storageProvider: 'LOCAL', storageKey };
-    } catch (error) {
-      try {
-        await unlink(target);
-      } catch {
-        // Best-effort cleanup of a partially copied destination.
-      }
-      throw error;
-    }
+    await copyPrivateDocumentFile(sourcePath, this.resolveKey(storageKey));
+    return { storageProvider: 'LOCAL', storageKey };
   }
 
   async read(storageKey: string): Promise<Buffer> {
@@ -116,7 +107,7 @@ export class LocalDocumentStorage extends DocumentStorage {
       await this.assertStorageIdentityReady();
     }
     try {
-      return await readFile(this.resolveKey(storageKey));
+      return await readRegularDocumentBytes(this.resolveKey(storageKey));
     } catch (error) {
       if (this.errorCode(error) === 'ENOENT') {
         throw new NotFoundException({
@@ -124,6 +115,7 @@ export class LocalDocumentStorage extends DocumentStorage {
           detail: 'Document file is not available in storage.',
         });
       }
+      if (this.errorCode(error) === 'DOCUMENT_FILE_UNSAFE') throw this.storageUnavailable();
       throw error;
     }
   }
@@ -133,7 +125,7 @@ export class LocalDocumentStorage extends DocumentStorage {
       await this.assertStorageIdentityReady();
     }
     try {
-      await unlink(this.resolveKey(storageKey));
+      await removeRegularDocumentFile(this.resolveKey(storageKey));
     } catch (error) {
       if (this.errorCode(error) !== 'ENOENT') throw error;
     }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createSyntheticPayrollReadinessWorkflow as create} from './dist/hr-payroll-canonical-source.js';
+import {createSyntheticPayrollReadinessWorkflow as create} from '../../dist/hr/hr-payroll-canonical-source.js';
 const previous=process.env.NODE_ENV;process.env.NODE_ENV='test';
 test.after(()=>{if(previous===undefined)delete process.env.NODE_ENV;else process.env.NODE_ENV=previous;});
 const workDate='2026-12-01',date=new Date(workDate+'T00:00:00Z');

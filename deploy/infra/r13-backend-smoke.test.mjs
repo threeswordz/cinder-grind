@@ -9,7 +9,8 @@ import {promisify} from 'node:util';
 import {createServer} from 'node:https';
 import {createRequire} from 'node:module';
 const source=fileURLToPath(new URL('../production/',import.meta.url)),stamp=fileURLToPath(new URL('../../apps/api/scripts/stamp-release-build.mjs',import.meta.url)),exec=promisify(execFile),require=createRequire(import.meta.url);
-const index='<title>Construction ERP</title><div id="root"></div>';
+const index='<title>Construction ERP</title><div id="root"></div><script type="module" src="/assets/app.js"></script>';
+const asset='export const fixture=true;';
 async function exercise(scenario){
  const root=mkdtempSync(join(realpathSync(tmpdir()),'erp-r13-backend-'));let server;
  try{
@@ -26,7 +27,7 @@ async function exercise(scenario){
   const identityPath=join(api,'dist/health/release-build-identity.js');writeFileSync(identityPath,'exports.RELEASE_BUILD_IDENTITY = null;\n');
   run('node',[join(api,'scripts/stamp-release-build.mjs'),commit,tree]);
   const stamped=require(identityPath).RELEASE_BUILD_IDENTITY;assert.deepEqual(stamped,{commit,tree});
-  writeFileSync(join(dist,'index.html'),index);run('bash',[join(prod,'write-web-release.sh'),dist,commit,tree]);const marker=readFileSync(join(dist,'release.json'));
+  writeFileSync(join(dist,'index.html'),index);mkdirSync(join(dist,'assets'));writeFileSync(join(dist,'assets/app.js'),asset);run('bash',[join(prod,'write-web-release.sh'),dist,commit,tree]);const marker=readFileSync(join(dist,'release.json'));
   const cert=join(root,'cert.pem'),key=join(root,'key.pem');run('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1','-keyout',key,'-out',cert]);
   const requests=[];server=createServer({cert:readFileSync(cert),key:readFileSync(key)},(q,s)=>{
    requests.push(q.url);
@@ -35,6 +36,7 @@ async function exercise(scenario){
     s.end(JSON.stringify({status:'ok',database:'ok',documentStorage:scenario==='storage-down'?'unavailable':'ok',release}));return;
    }
    if(q.url==='/'){s.end(index);return;}
+   if(q.url==='/assets/app.js'){s.end(asset);return;}
    if(q.url==='/release.json'){s.end(scenario==='stale-web'?'{}':marker);return;}
    s.writeHead(404).end();
   });
@@ -48,6 +50,6 @@ async function exercise(scenario){
   assert.deepEqual(readdirSync(tmp),[]);return {code,stdout,stderr,requests};
  }finally{if(server){server.closeAllConnections();await new Promise(ok=>server.close(ok));}rmSync(root,{recursive:true,force:true});}
 }
-test('actual stamped fixture module and separate web marker both match HTTPS smoke',async()=>{const r=await exercise('healthy');assert.equal(r.code,0,r.stderr);assert.deepEqual(r.requests,['/api/v1/health','/','/release.json']);assert.match(r.stdout,/API reported the expected compiled release identity/);});
+test('actual stamped fixture module and separate web marker both match HTTPS smoke',async()=>{const r=await exercise('healthy');assert.equal(r.code,0,r.stderr);assert.deepEqual(r.requests,['/api/v1/health','/','/release.json','/assets/app.js']);assert.match(r.stdout,/API reported the expected compiled release identity/);});
 for(const scenario of ['missing-backend','stale-commit','stale-tree','malformed-backend','extra-backend','storage-down'])test(scenario+' holds before any web request despite matching web marker',async()=>{const r=await exercise(scenario);assert.notEqual(r.code,0);assert.deepEqual(r.requests,['/api/v1/health']);assert.doesNotMatch(r.stdout,/smoke checks passed/);assert.match(r.stderr,scenario==='storage-down'?/documentStorage=ok/:/Running API release identity/);});
 test('matching API alone cannot admit stale web marker',async()=>{const r=await exercise('stale-web');assert.notEqual(r.code,0);assert.deepEqual(r.requests,['/api/v1/health','/','/release.json']);assert.doesNotMatch(r.stdout,/smoke checks passed/);});

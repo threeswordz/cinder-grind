@@ -1,12 +1,32 @@
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {deriveHistoricalCalendar} from './historical-runtime-calendar.mjs';
 import {test} from 'node:test';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {basename,join} from 'node:path';
 import {GROUPS, ciIdentity, collectEvidence, entryId, runGroups, selectEntry, verifyEvidence, withIsolatedLanes} from './ci-parallel-rehearsals.mjs';
 
-const SHA = 'a'.repeat(40);
-const ci={provider:'github-actions',runId:'1234',runAttempt:'2',job:'rehearse'};
+const git = args => execFileSync('git',args,{encoding:'utf8'}).trimEnd();
+const SHA = git(['rev-parse','HEAD']);
+const tree = git(['rev-parse','HEAD^{tree}']);
+const ci={provider:'github-actions',workflow:'Validate Construction ERP',workflowRef:'o/r/.github/workflows/validate.yml@refs/heads/main',
+  runId:'1234',runNumber:'7',runAttempt:'2',job:'rehearse',repository:'o/r'};
+const validCalendar = entry => {
+  const time = new Date(Date.now()-1000), utc=time.toISOString(), year=time.getUTCFullYear();
+  const {originalBlob,derivedSha256}=deriveHistoricalCalendar(entry.previous,
+    execFileSync('git',['show',entry.previous+':deploy/uat/runtime-acceptance.mjs']));
+  return {version:1,previousReleaseCommit:entry.previous,releaseCommit:SHA,releaseTree:tree,
+    originalBlob,derivedSha256,startedUtc:utc,finishedUtc:utc,
+    observation:{beforeUtc:utc,afterUtc:utc,utcYear:year,revisionNumber:'BR'+String(year).slice(-2)+'-001'},
+    childStatus:0,cleanup:'PASS',ci};
+};
+const validRow = entry=>({
+  version:17,releaseCommit:SHA,previousReleaseCommit:entry.previous,
+  exactCheckout:'PASS',cleanTree:'PASS',freshMigration:'PASS',
+  verifiedRecoveryPoint:'PASS',productionPreparation:'PASS',rollbackReadiness:'PASS',
+  historicalRuntimeCalendar:validCalendar(entry),ci,
+});
 
 test('inventory retains eight distinct exact historical predecessors in two lanes', () => {
   assert.equal(GROUPS.length, 2);
@@ -45,21 +65,13 @@ test('one failing predecessor poisons result even when other group finishes', as
 });
 
 test('missing, wrong-source, stale-run or non-PASS evidence fails closed', () => {
-  const rows = new Map(GROUPS.flat().map(entry => [entry.file, JSON.stringify({
-    version:17,releaseCommit:SHA,previousReleaseCommit:entry.previous,
-    exactCheckout:'PASS',cleanTree:'PASS',freshMigration:'PASS',
-    verifiedRecoveryPoint:'PASS',productionPreparation:'PASS',rollbackReadiness:'PASS',
-    ci,
-  })]));
+  const rows = new Map(GROUPS.flat().map(entry => [entry.file, JSON.stringify(validRow(entry))]));
   const read = path => rows.get(path);
   verifyEvidence(GROUPS,SHA,read,ci);
   const first = GROUPS[0][0];
   rows.delete(first.file);
   assert.throws(()=>verifyEvidence(GROUPS,SHA,read,ci),/Missing or unreadable/);
-  rows.set(first.file,JSON.stringify({version:17,releaseCommit:SHA,previousReleaseCommit:first.previous,
-    exactCheckout:'PASS',cleanTree:'PASS',freshMigration:'PASS',
-    verifiedRecoveryPoint:'PASS',productionPreparation:'PASS',rollbackReadiness:'PASS',
-    ci}));
+  rows.set(first.file,JSON.stringify(validRow(first)));
   assert.throws(()=>verifyEvidence(GROUPS,'b'.repeat(40),read,ci),/Missing exact predecessor PASS/);
   assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,runId:'5678'}),/not from this exact GitHub Actions run/);
   assert.throws(()=>verifyEvidence(GROUPS,SHA,read,{...ci,runAttempt:'3'}),/not from this exact GitHub Actions run/);
@@ -127,4 +139,44 @@ test('only the expected GitHub job may rehearse or collect',()=>{
   assert.throws(()=>ciIdentity(env,['validate']),/exact GitHub validate job/);
   assert.throws(()=>ciIdentity({...env,GITHUB_ACTIONS:'false'},['rehearse']));
   assert.throws(()=>ciIdentity({...env,GITHUB_RUN_ATTEMPT:''},['rehearse']));
+});
+
+test('each exact rehearsal requires independently recomputed, fresh calendar provenance',()=>{
+  const rows=new Map(GROUPS.flat().map(entry=>[entry.file,JSON.stringify(validRow(entry))]));
+  const read=path=>rows.get(path), first=GROUPS[0][0], baseline=validRow(first);
+  const proof=baseline.historicalRuntimeCalendar;
+  const stale = new Date(Date.now()-48*60*60*1000), staleUtc=stale.toISOString(), staleYear=stale.getUTCFullYear();
+  const malformed=[
+    undefined,
+    {...proof,previousReleaseCommit:GROUPS[0][1].previous},
+    {...proof,releaseCommit:'f'.repeat(40)},
+    {...proof,releaseTree:'f'.repeat(40)},
+    {...proof,originalBlob:'0'.repeat(40)},
+    {...proof,derivedSha256:'0'.repeat(64)},
+    {...proof,childStatus:1},
+    {...proof,cleanup:'FAIL'},
+    {...proof,ci:{...ci,runId:'9999'}},
+    {...proof,ci:{...ci,runAttempt:'3'}},
+    {...proof,ci:{...ci,job:'validate'}},
+    {...proof,observation:{...proof.observation,utcYear:proof.observation.utcYear-1}},
+    {...proof,observation:{...proof.observation,revisionNumber:'BR'+String(proof.observation.utcYear-1).slice(-2)+'-001'}},
+    {...proof,observation:{...proof.observation,revisionNumber:'BR'+String(proof.observation.utcYear).slice(-2)+'-0001'}},
+    {...proof,observation:{...proof.observation,beforeUtc:'not-a-date'}},
+    {...proof,observation:{...proof.observation,afterUtc:new Date(Date.now()+60_000).toISOString()}},
+    {...proof,startedUtc:staleUtc,finishedUtc:staleUtc,
+      observation:{beforeUtc:staleUtc,afterUtc:staleUtc,utcYear:staleYear,revisionNumber:'BR'+String(staleYear).slice(-2)+'-001'}},
+  ];
+  for(const historicalRuntimeCalendar of malformed){
+    rows.set(first.file,JSON.stringify({...baseline,historicalRuntimeCalendar}));
+    assert.throws(()=>verifyEvidence(GROUPS,SHA,read,ci),/historical calendar/i);
+  }
+  rows.set(first.file,JSON.stringify(baseline));
+  verifyEvidence(GROUPS,SHA,read,ci);
+  for(const entry of GROUPS.flat()){
+    const row=validRow(entry);
+    delete row.historicalRuntimeCalendar;
+    rows.set(entry.file,JSON.stringify(row));
+    assert.throws(()=>verifyEvidence(GROUPS,SHA,read,ci),/historical calendar/i);
+    rows.set(entry.file,JSON.stringify(validRow(entry)));
+  }
 });

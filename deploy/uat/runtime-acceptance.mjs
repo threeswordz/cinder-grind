@@ -1416,6 +1416,7 @@ check(
   'BOQ Item amount was not derived as quantity × rate.',
 );
 
+const budgetRevisionRequestBefore = new Date();
 const budgetDraft1 = await request(
   pm,
   '/budget/projects/' + projectId + '/revisions',
@@ -1425,6 +1426,12 @@ const budgetDraft1 = await request(
     expected: 201,
   },
 );
+const budgetRevisionRequestAfter = new Date();
+check(
+  budgetRevisionRequestBefore <= budgetRevisionRequestAfter &&
+    budgetRevisionRequestBefore.getUTCFullYear() === budgetRevisionRequestAfter.getUTCFullYear(),
+  'Budget Revision UTC request timing was ambiguous.',
+);
 check(
   budgetDraft1.data.data.lifecycleState === 'DRAFT' &&
     budgetDraft1.data.data.revisionNo === 1 &&
@@ -1432,7 +1439,9 @@ check(
   'First Budget Revision did not start as a one-line Draft snapshot.',
 );
 check(
-  /^BR26-\d{3}$/.test(budgetDraft1.data.data.revisionNumber),
+  typeof budgetDraft1.data.data.revisionNumber === 'string' &&
+    budgetDraft1.data.data.revisionNumber.length === 8 &&
+    new RegExp('^BR' + String(budgetRevisionRequestBefore.getUTCFullYear()).slice(-2) + '-\\d{3}$').test(budgetDraft1.data.data.revisionNumber),
   'Budget Revision business number was not generated from the configured sequence.',
 );
 await checkMissingApprovedBudget('Draft Budget');

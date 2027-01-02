@@ -83,6 +83,10 @@ function captureFixture(){
   $queryRaw:async(parts:TemplateStringsArray,...args:unknown[])=>{
    const sql=parts.join('?');
    if(sql.includes('xp_authority_epoch_shared')){calls.push('fence');return [{epoch:1n}];}
+   if(sql.includes('xp_session_effective_expiry'))return [{expiresAt:new Date(Date.now()+60000)}];
+   // The commit deadline: the database clock and the transaction time limit.
+   if(sql.includes('transaction_timestamp()'))return [{left_ms:'60000',armed_ms:'0',elapsed_ms:'0'}];
+   if(sql.includes("set_config('transaction_timeout'"))return [];
    if(sql.includes('pg_try_advisory_xact_lock')){calls.push(String(args[0]));return [{acquired:args[0]!==('receiving-project:'+blockedProject)}];}
    if(sql.includes('FROM public.purchase_orders'))return [{id:order.id}];
    if(sql.includes('FROM public.xp_delivery_roots')){calls.push('root-row');return [{id:args[0]}];}

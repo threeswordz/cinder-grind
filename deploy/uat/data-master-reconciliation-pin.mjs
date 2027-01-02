@@ -19,7 +19,7 @@ export function masterSourceFingerprint(companyCode,source){
  return digest(['SYNTHETIC_MASTER_SOURCE_V1',companyCode,tables]);
 }
 // Call only after the existing planner has validated all mapped target rows.
-export function masterTargetFingerprint(companyCode,target){
+export function masterTargetFingerprint(companyCode,target,targetIdentity){
  if(typeof companyCode!=='string'||!company.test(companyCode)||!exactKeys(target,kinds))return null;
  const tables=[];
  for(const kind of kinds){
@@ -36,7 +36,11 @@ export function masterTargetFingerprint(companyCode,target){
   }
   tables.push([kind,records.sort()]);
  }
- return digest(['SYNTHETIC_MASTER_TARGET_V1',companyCode,tables]);
+ // V1 stays available for unowned in-memory comparison. The DB adapter
+ // always requires V2; a legacy logical-only pin must HOLD, not silently repin.
+ if(targetIdentity===undefined)return digest(['SYNTHETIC_MASTER_TARGET_V1',companyCode,tables]);
+ if(!exactKeys(targetIdentity,['identity','companyId'])||typeof targetIdentity.identity!=='string'||!(/^[a-f0-9]{32}$/u).test(targetIdentity.identity)||typeof targetIdentity.companyId!=='string'||!(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u).test(targetIdentity.companyId))return null;
+ return digest(['SYNTHETIC_MASTER_OWNED_TARGET_V2',targetIdentity.identity,targetIdentity.companyId,companyCode,tables]);
 }
 export function checkMasterSourcePin(companyCode,source,mode,expectedSourceFingerprint,expectedTargetFingerprint){
  if(mode!=='fingerprint'&&mode!=='compare')return hold('MASTER_PIN_MODE_INVALID');
@@ -47,11 +51,11 @@ export function checkMasterSourcePin(companyCode,source,mode,expectedSourceFinge
  if(mode==='compare'&&sourceFingerprint!==expectedSourceFingerprint)return hold('MASTER_SOURCE_PIN_MISMATCH');
  return {status:'SOURCE_PIN_CHECKED',sourceFingerprint};
 }
-export function bindMasterPlan({companyCode,source,target,plan,mode,expectedSourceFingerprint,expectedTargetFingerprint}){
+export function bindMasterPlan({companyCode,source,target,plan,mode,expectedSourceFingerprint,expectedTargetFingerprint,targetIdentity}){
  const sourceCheck=checkMasterSourcePin(companyCode,source,mode,expectedSourceFingerprint,expectedTargetFingerprint);
  if(sourceCheck.status==='HOLD')return sourceCheck;
  if(plan?.status!=='SYNTHETIC_INSERT_PLAN_ONLY'||plan.writeCount!==0||plan.actualImport!==false||plan.productionAuthorized!==false||!Array.isArray(plan.issues)||plan.issues.length!==0)return plan?.status==='HOLD'?plan:hold('MASTER_PLAN_INVALID');
- const targetFingerprint=masterTargetFingerprint(companyCode,target);
+ const targetFingerprint=masterTargetFingerprint(companyCode,target,targetIdentity);
  if(!targetFingerprint)return hold('MASTER_TARGET_FINGERPRINT_INVALID');
  if(mode==='compare'&&targetFingerprint!==expectedTargetFingerprint)return hold('MASTER_TARGET_PIN_MISMATCH');
  return {...plan,sourceFingerprint:sourceCheck.sourceFingerprint,targetFingerprint,pinStatus:mode==='compare'?'MATCHED':'CREATED'};

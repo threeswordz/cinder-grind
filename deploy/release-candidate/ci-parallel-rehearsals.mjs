@@ -1,10 +1,15 @@
+import {assertHistoricalCalendarProof} from './historical-runtime-calendar.mjs';
+import {assertBusinessRehearsalEvidence,requiresBusinessLayer} from './business-functions-release-contract.mjs';
 import {assertGlOperationalRehearsalEvidence,requiresGlOperationalLayer} from './gl-operational-release-contract.mjs';
+import {assertProjectAccessRehearsalEvidence,requiresProjectAccessLayer} from './project-access-release-contract.mjs';
+import {assertSiteChangeRehearsalEvidence,requiresSiteChangeLayer} from './site-change-release-contract.mjs';
 import {allowanceMigration,assertAllowanceRehearsalEvidence} from './hr-allowance-release-contract.mjs';
 import {assertXpBillingRehearsalEvidence,xpBillingMigrationBlobs} from './xp-billing-release-contract.mjs';
 import {assertSuccessorReleaseEvidence,migrationBlobs} from './successor-release-preflight.mjs';
 // CI-only historical rehearsals, one predecessor per runner (#382). Each
-// `rehearse` matrix job runs the unmodified rehearsal for exactly one
-// predecessor and uploads its evidence. The required `validate` job then
+// `rehearse` matrix job runs the exact predecessor API and original acceptance
+// requirements, with only the registered clock-bound assertion adapted in a
+// disposable script, and uploads its evidence. The required `validate` job then
 // collects all eight and fails closed unless every one is a PASS from this exact
 // commit, workflow run and attempt. The consolidated verifier still runs after it.
 import {spawn, execFileSync} from 'node:child_process';
@@ -64,6 +69,10 @@ export function verifyEvidence(groups, releaseCommit, read = readFileSync, expec
     if (expectedCi && Object.entries(expectedCi).some(([key,value]) => evidence.ci?.[key] !== value)) {
       throw new Error('Historical evidence is not from this exact GitHub Actions run/attempt/job: ' + entry.name);
     }
+    // The adapter proof must independently bind the original and derived source,
+    // actual UTC request interval, observed number, child success and CI identity.
+    // The enclosing receipt already has the exact release/run/attempt/job check.
+    assertHistoricalCalendarProof(evidence.historicalRuntimeCalendar,entry.previous,releaseCommit,evidence.ci,repo);
   }
   if (seenPaths.size !== 8) throw new Error('Expected exactly eight historical predecessor evidences');
 }
@@ -199,6 +208,9 @@ function collect(directory) {
     assertXpBillingRehearsalEvidence(proof,tree,requiresXpBilling);
     assertAllowanceRehearsalEvidence(proof,tree,delta.includes('apps/api/prisma/migrations/'+allowanceMigration+'/migration.sql'));
     assertGlOperationalRehearsalEvidence(proof,tree,requiresGlOperationalLayer(delta));
+    assertBusinessRehearsalEvidence(proof,tree,requiresBusinessLayer(delta));
+    assertProjectAccessRehearsalEvidence(proof,tree,requiresProjectAccessLayer(delta));
+    assertSiteChangeRehearsalEvidence(proof,tree,requiresSiteChangeLayer(delta));
   }
   process.stdout.write('PASS: eight exact historical predecessors from run '+expectedCi.runId+' attempt '+expectedCi.runAttempt+'\n');
 }

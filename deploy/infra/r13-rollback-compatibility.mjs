@@ -2,15 +2,15 @@
 // fixture commits. Prisma calls are explicitly simulated: no DB, host or release
 // admission. No caller-supplied paths, commands, URLs or environment.
 import {createHash} from 'node:crypto';
-import {mkdtempSync,realpathSync,mkdirSync,readFileSync,writeFileSync,readdirSync,rmSync} from 'node:fs';
+import {mkdtempSync,realpathSync,mkdirSync,readFileSync,writeFileSync,readdirSync,rmSync,symlinkSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 const deploy=fileURLToPath(new URL('../',import.meta.url));
-const pins={'recovery/verify-application-rollback.sh':'5494419851f201602e0cdfdb200f09855b070bb5','production/load-env.mjs':'2ce0cbbb45a9b6914dc7eb762d46757ba3120fc1'};
+const pins={'recovery/verify-application-rollback.sh':'4c6f20914130a901fb3dd0d2b203da186703b6e0','production/load-env.mjs':'2ce0cbbb45a9b6914dc7eb762d46757ba3120fc1'};
 const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
-const modes=new Set(['normal','dirty','wrong-checkout','missing-current','prisma-validate-fails','prisma-status-fails']);
+const modes=new Set(['normal','dirty','wrong-checkout','missing-current','prisma-validate-fails','prisma-status-fails','schema-changed','schema-replaced-current','schema-missing-both','schema-missing-current','schema-symlink-both','schema-empty-both','migration-tree-missing-both','migration-lock-missing-both']);
 const flags={productionAuthorized:false,databaseCompatibilityVerified:false,hostExecutionVerified:false,prismaSimulated:true};
 const hold=(code,calls=[])=>({status:'HOLD',code,calls,...flags});
 const valid=b=>Buffer.isBuffer(b)&&b.length>0&&b.length<=65536;
@@ -30,12 +30,26 @@ export function rehearseRollbackCompatibility(previous,current,mode='normal'){
    const bytes=readFileSync(join(deploy,path));if(blob(bytes)!==pin)throw Error('OPERATOR_SOURCE_PIN_HOLD');
    const dest=join(repo,'deploy',path);mkdirSync(dirname(dest),{recursive:true,mode:0o700});writeFileSync(dest,bytes,{mode:0o600,flag:'wx'});
   }
-  const marker=join(repo,'fixture-web.txt');writeFileSync(migration,previous);writeFileSync(marker,'previous');
+  const marker=join(repo,'fixture-web.txt'),schema=join(repo,'apps/api/prisma/schema.prisma'),lock=join(repo,'apps/api/prisma/migrations/migration_lock.toml');
+  const schemaBytes=Buffer.from('datasource db { provider = "postgresql" }');
+  if(mode!=='migration-tree-missing-both'){
+   writeFileSync(migration,previous);
+   if(mode!=='migration-lock-missing-both')writeFileSync(lock,'provider = "postgresql"\n');
+  }else rmSync(dirname(migration),{recursive:true});
+  if(mode==='schema-symlink-both'){writeFileSync(join(repo,'schema-fixture.txt'),schemaBytes);symlinkSync('../../../schema-fixture.txt',schema);}
+  else if(mode!=='schema-missing-both')writeFileSync(schema,mode==='schema-empty-both'?Buffer.alloc(0):schemaBytes);
+  writeFileSync(marker,'previous');
   git('init','-q','--object-format=sha1');git('add','.');
   const commit=label=>git('-c','user.name=Fixture','-c','user.email=fixture@invalid','-c','commit.gpgsign=false','commit','-qm',label);
   commit('previous synthetic release');const rollback=git('rev-parse','HEAD');
-  writeFileSync(migration,current);writeFileSync(marker,'current');git('add','.');commit('current synthetic release');const active=git('rev-parse','HEAD');
+  if(mode!=='migration-tree-missing-both')writeFileSync(migration,current);
+  if(mode==='schema-changed'||mode==='schema-replaced-current')writeFileSync(schema,Buffer.from('different schema with identical migrations'));
+  if(mode==='schema-missing-current')rmSync(schema);
+  writeFileSync(marker,'current');git('add','.');commit('current synthetic release');const active=git('rev-parse','HEAD');
   if(mode!=='wrong-checkout')git('checkout','-q','--detach',rollback);
+  // A local Git replace ref can otherwise hide a changed schema under the
+  // supplied current release SHA. The real operator must ignore it.
+  if(mode==='schema-replaced-current')git('replace',active,rollback);
   if(mode==='dirty')writeFileSync(marker,'unexpected modification');
   // Only these two Prisma command shapes may be simulated. The executable is
   // private to this fixture, checks the nonconnecting URL and logs actual calls.
@@ -47,7 +61,7 @@ export function rehearseRollbackCompatibility(previous,current,mode='normal'){
   else if(op.error||op.signal||op.status===null)result=hold('OPERATOR_EXECUTION_HOLD',calls);
   else if(op.status!==0){
    const msg=op.stderr;
-   const code=msg.includes('Prisma migration history differs')?'MIGRATION_HISTORY_HOLD':msg.includes('exact rollback release checkout')?'ROLLBACK_CHECKOUT_HOLD':msg.includes('clean working tree')?'ROLLBACK_DIRTY_HOLD':msg.includes('not available in the local Git history')?'CURRENT_HISTORY_HOLD':op.status===42?'SIMULATED_PRISMA_HOLD':'OPERATOR_EXIT_HOLD';
+   const code=msg.includes('Prisma migration history differs')?'MIGRATION_HISTORY_HOLD':msg.includes('Prisma schema contract')?'SCHEMA_CONTRACT_HOLD':msg.includes('Prisma migration tree')?'MIGRATION_TREE_HOLD':msg.includes('exact rollback release checkout')?'ROLLBACK_CHECKOUT_HOLD':msg.includes('clean working tree')?'ROLLBACK_DIRTY_HOLD':msg.includes('not available in the local Git history')?'CURRENT_HISTORY_HOLD':op.status===42?'SIMULATED_PRISMA_HOLD':'OPERATOR_EXIT_HOLD';
    result=hold(code,calls);
   }else if(calls.join(',')!=='prisma:validate,--filter @construction-erp/api exec prisma migrate status'||!op.stdout.includes('Application-only rollback compatibility check PASSED:'))result=hold('OPERATOR_READBACK_HOLD',calls);
   else result={status:'DISPOSABLE_ROLLBACK_OPERATOR_GIT_PASS',calls,fixtureCommits:{rollback,current:active},operatorBlobs:{...pins},...flags};

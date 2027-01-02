@@ -12,3 +12,77 @@ test('workflow sequence, quorum, inactive role and malformed date hold',()=>{for
 test('valid workflow and project membership field drift is detected without returning role details',()=>{const x=fixture();x.target[1].workflows[0].steps[0].requiredApprovals=2;x.target[1].members[0].endDate='2026-12-31';const r=reconcile(x);assert.deepEqual(r.mismatched,[{companyKey:'SYN_B',dataset:'members'},{companyKey:'SYN_B',dataset:'workflows'}]);assert.equal(r.status,'HOLD');});
 test('independent source and Company mapping pins reject both-side coordinated changes',()=>{const x=fixture();for(const s of [...x.source,...x.target])s.members[0].projectRole='Changed';assert.equal(reconcile(x).status,'HOLD');const y=fixture();y.bindings[0]={...y.bindings[0],targetCompanyCode:y.bindings[1].targetCompanyCode};assert.equal(reconcile(y).status,'HOLD');});
 test('extra credential-like fields and actual Company labels cannot enter synthetic evidence',()=>{const x=fixture();x.target[0].users[0].passwordHash='synthetic-secret';assert.equal(reconcile(x).status,'HOLD');const y=fixture();y.bindings[0]={...y.bindings[0],companyKey:'MKE'};assert.equal(reconcile(y).status,'HOLD');});
+
+// These are canonical storage constraints on the mapped authority census,
+// rather than new access, employment or approval policy.
+function renameEmployee(s,code){s.employees[0].employeeCode=code;s.users[0].employeeCode=code;s.members[0].employeeCode=code;}
+function renameProject(s,code){s.projects[0].projectCode=code;s.members[0].projectCode=code;}
+function renameRole(s,code){
+ const old=s.roles[0].roleCode;s.roles[0].roleCode=code;
+ for(const u of s.users)for(const field of ['roleCodes','effectiveRoleCodes'])u[field]=u[field].map(v=>v===old?code:v);
+ for(const w of s.workflows)for(const step of w.steps)step.roleCodes=step.roleCodes.map(v=>v===old?code:v);
+}
+function invalidPin(side,mutate){
+ const x=fixture(),snapshots=x[side];mutate(snapshots[0]);
+ const result=pin({bindings:x.bindings,snapshots,side});
+ assert.equal(result.status,'HOLD');
+ assert.equal(result.actualGrants,false);
+ assert.equal(result.gl09GateClosed,false);
+ assert.equal(result.fingerprint,undefined);
+ return result;
+}
+test('two logical user identities may not attach to the same employee even if one account is inactive',()=>{
+ for(const side of ['source','target'])for(const isActive of [true,false]){
+  invalidPin(side,s=>{
+   const user=structuredClone(s.users[0]);user.userKey='SYN_DUPLICATE_EMPLOYEE_USER';user.isActive=isActive;
+   if(!isActive){user.effectiveRoleCodes=[];user.effectivePermissions=[];}
+   s.users.push(user);
+  });
+ }
+});
+test('matched snapshots containing an impossible employee ownership census cannot be pinned as consistent',()=>{
+ const x=fixture();
+ for(const s of [...x.source,...x.target])s.users.push({...structuredClone(s.users[0]),userKey:'SYN_DUPLICATE_EMPLOYEE_USER'});
+ const result=pin({bindings:x.bindings,snapshots:x.source,side:'source'});
+ assert.equal(result.status,'HOLD');
+ const report=reconcile({...x,expectedMappingFingerprint:result.mappingFingerprint,expectedSourceFingerprint:result.fingerprint});
+ assert.equal(report.status,'HOLD');
+ assert.doesNotMatch(JSON.stringify(report),/SYN_DUPLICATE_EMPLOYEE_USER|E1/);
+});
+test('non-null employee ownership is Company scoped and unattached account identities remain valid',()=>{
+ const x=fixture();
+ for(const s of [...x.source,...x.target]){
+  s.users.push({...structuredClone(s.users[0]),userKey:'SYN_UNATTACHED_A',employeeCode:null});
+  s.users.push({...structuredClone(s.users[1]),userKey:'SYN_UNATTACHED_B',employeeCode:null});
+ }
+ const p=pin({bindings:x.bindings,snapshots:x.source,side:'source'});
+ assert.equal(p.status,'SYNTHETIC_ONBOARDING_AUTHORITY_PINNED');
+ assert.equal(reconcile({...x,expectedMappingFingerprint:p.mappingFingerprint,expectedSourceFingerprint:p.fingerprint}).status,'SYNTHETIC_ONBOARDING_AUTHORITY_RECONCILED');
+});
+test('authority census rejects canonical storage capacity overflow on source and target',()=>{
+ const fields=[
+  [50,renameEmployee], [50,renameProject], [80,renameRole],
+  [80,(s,v)=>s.workflows[0].workflowCode=v],
+  [100,(s,v)=>s.workflows[0].entityType=v]
+ ];
+ for(const side of ['source','target'])for(const [max,mutate] of fields){
+  invalidPin(side,s=>mutate(s,'A'.repeat(max+1)));
+ }
+});
+test('all canonical identifier length boundaries reconcile without changing permitted code grammar',()=>{
+ const x=fixture();
+ for(const s of [...x.source,...x.target]){
+  renameEmployee(s,'E'.repeat(50));renameProject(s,'P'.repeat(50));renameRole(s,'R'.repeat(80));
+  s.workflows[0].workflowCode='W'.repeat(80);s.workflows[0].entityType='X'.repeat(100);
+  const permission='A'.repeat(150);
+  s.roles[0].permissions.push(permission);s.users[0].effectivePermissions.push(permission);
+ }
+ const p=pin({bindings:x.bindings,snapshots:x.source,side:'source'});
+ assert.equal(p.status,'SYNTHETIC_ONBOARDING_AUTHORITY_PINNED');
+ assert.equal(reconcile({...x,expectedMappingFingerprint:p.mappingFingerprint,expectedSourceFingerprint:p.fingerprint}).status,'SYNTHETIC_ONBOARDING_AUTHORITY_RECONCILED');
+});
+test('existing valid fixture retains its exact V1 mapping and source fingerprints',()=>{
+ const x=fixture();
+ assert.equal(x.expectedMappingFingerprint,'d7c166ee24c7179b2807631b9deeb87147b83cc6cff40083e1ebf66c798287a8');
+ assert.equal(x.expectedSourceFingerprint,'5afaa3abfac552a21dac1e3a7666a0bbfce696d908c2f050603288bbb99780ce');
+});

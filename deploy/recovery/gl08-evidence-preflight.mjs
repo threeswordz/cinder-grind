@@ -1,5 +1,6 @@
 // GL08: offline assessment of caller-supplied backup/restore receipts. No Production API or network access.
 import {readFile} from 'node:fs/promises';
+import {realpathSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -112,6 +113,6 @@ async function main(args){
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
  if(result.gaps.length)process.exitCode=1;
 }
-if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+if(process.argv[1]&&realpathSync(process.argv[1])===fileURLToPath(import.meta.url)){
  main(process.argv.slice(2)).catch(e=>{process.stderr.write('GL08_READONLY_PREFLIGHT_BLOCKED:'+e.message+'\n');process.exitCode=2;});
 }

@@ -28,7 +28,7 @@ GRANT USAGE ON SCHEMA public TO xp_budget_executor,xp_budget_ordinary,xp_budget_
 GRANT SELECT ON public.client_invoices,public.supplier_invoices,public.purchase_orders,public.approval_instances TO xp_budget_ordinary;
 -- Executor is dedicated to the three fixed internal submission commands, NOT
 -- issued to the general API or to any ordinary database session.
-GRANT EXECUTE ON FUNCTION public.xp_authority_epoch_shared(uuid),
+GRANT EXECUTE ON FUNCTION public.xp_session_effective_expiry(uuid,uuid,uuid),public.xp_authority_epoch_shared(uuid),
  public.xp_project_budget_version_read(uuid,uuid),
  public.xp_project_budget_version_advance(uuid,uuid,bigint),
  public.xp_budget_writer_scope_open(uuid,uuid[]) TO xp_budget_executor,xp_budget_rejector,xp_budget_po_amender,xp_budget_po_canceller,xp_budget_po_rejector;

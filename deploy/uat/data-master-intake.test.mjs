@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {planMasterCsvIntake,planMasterIntake} from './data-master-intake.mjs';
+import {planMasterCsvAgainstSnapshot,planMasterCsvIntake,planMasterIntake} from './data-master-intake.mjs';
 function cases(check){
  const empty=()=>({company:[],uom:[],supplier:[],employee:[],material:[],documentType:[],customer:[],status:[],project:[],warehouse:[],wbs:[],costCode:[],boq:[],boqSection:[],boqItem:[]});
  const fixture=()=>({...empty(),company:[{companyCode:'SYN_A',companyName:'Example',baseCurrencyCode:'THB',isActive:true}],uom:[{companyCode:'SYN_A',uomCode:'EA',uomName:'Each',decimalPlaces:0,isActive:true}],material:[{companyCode:'SYN_A',materialCode:'M1',materialName:'Sample',description:null,defaultUomCode:'EA',materialCategory:null,isActive:true}],documentType:[{companyCode:'SYN_A',documentTypeCode:'D1',documentTypeName:'Receipt',isActive:true}]});
@@ -20,7 +20,7 @@ function cases(check){
  check('missing dataset and unknown data rejected',()=>{const a=fixture();delete a.uom;a.secret=[];return code(planMasterIntake(a,empty()),'SNAPSHOT_SHAPE');});
  check('real Company denied',()=>{const a=fixture();a.company[0].companyCode='MKE';return code(planMasterIntake(a,empty()),'SYNTHETIC_COMPANY_REQUIRED');});
  check('formula-like values blocked',()=>{const a=fixture();a.material[0].materialName='=1+1';return code(planMasterIntake(a,empty()),'INVALID_FIELD');});
- check('invalid UOM precision denied',()=>{const a=fixture();a.uom[0].decimalPlaces=5;return code(planMasterIntake(a,empty()),'INVALID_FIELD');});
+ check('invalid UOM precision denied',()=>{const a=fixture();a.uom[0].decimalPlaces=7;return code(planMasterIntake(a,empty()),'INVALID_FIELD');});
  check('unmapped sensitive field denied',()=>{const a=fixture();a.employee=[{companyCode:'SYN_A',employeeCode:'E',employeeName:'Example',jobTitle:null,isActive:true,salary:'PRIVATE'}];const v=planMasterIntake(a,empty());return code(v,'ROW_SHAPE')&&!JSON.stringify(v).includes('PRIVATE');});
  check('valid Thai Unicode retained',()=>{const a=fixture();a.material[0].materialName='วัสดุ';return planMasterIntake(a,empty()).status==='SYNTHETIC_INSERT_PLAN_ONLY';});
  check('full Project warehouse WBS and BOQ synthetic set',()=>{const v=planMasterIntake(project(),seed());return v.status==='SYNTHETIC_INSERT_PLAN_ONLY'&&v.counts.boqItem.new===1&&v.counts.warehouse.new===1;});
@@ -41,6 +41,15 @@ function cases(check){
     assert.deepEqual(result.issues.filter(issue=>issue.code==='BOQ_QUANTITY_NOT_POSITIVE'),[{side,kind:'boqItem',row:1,code:'BOQ_QUANTITY_NOT_POSITIVE',field:'quantity'}]);
     assert.equal(result.writeCount,0);assert.equal(result.actualImport,false);
    }
+  }
+  return true;
+ });
+ check('canonical five/six-place master UOM admits four-place BOQ quantities but never a fifth quantity decimal',()=>{
+  for(const decimalPlaces of [5,6]){
+   const a=project();a.uom[0].decimalPlaces=decimalPlaces;a.boqItem[0].quantity='1.2345';
+   assert.equal(planMasterIntake(a,seed()).status,'SYNTHETIC_INSERT_PLAN_ONLY');
+   assert.equal(planMasterIntake(empty(),a).status,'SYNTHETIC_INSERT_PLAN_ONLY');
+   a.boqItem[0].quantity='1.23456';assert.equal(planMasterIntake(a,seed()).status,'HOLD');
   }
   return true;
  });
@@ -70,6 +79,14 @@ function cases(check){
   const source=project();source.material[0].materialName='วัสดุ, "ตัวอย่าง"';
   const csv=csvBundle(source,true);csv.material='\ufeff'+csv.material;
   assert.deepEqual(planMasterCsvIntake(csv,csvBundle(seed())),planMasterIntake(source,seed()));
+  return true;
+ });
+ check('scoped reconciliation refuses foreign target rows even when source is empty',()=>{
+  const other=fixture();for(const rows of Object.values(other))for(const row of rows)row.companyCode='SYN_B';
+  const result=planMasterCsvAgainstSnapshot(csvBundle(empty()),other,'SYN_A');
+  assert.equal(result.status,'HOLD');assert.equal(result.writeCount,0);assert.deepEqual(result.counts,{});
+  assert.ok(result.issues.every(issue=>issue.side==='target'&&issue.code==='TARGET_COMPANY_MISMATCH'));
+  assert.equal(planMasterCsvAgainstSnapshot(csvBundle(empty()),fixture(),'REAL').status,'HOLD');
   return true;
  });
  check('mapped CSV refuses zero quantity with sanitized source and target field positions',()=>{

@@ -10,6 +10,7 @@ import { materialPlanLabels } from './material-plan-labels';
 import { useContext } from 'react';
 import { MonetaryLocaleContext } from '../role-ui/monetary-presentation';
 import { materialRequestLabels } from './material-request-labels';
+import { stockTabLabels } from './stock-screen-labels';
 import { Alert, Stack, Tab, Tabs } from '@mui/material';
 import { useEffect, useRef, useState } from 'react';
 
@@ -162,9 +163,9 @@ export function InventoryWorkspace({
         {canSeePlans ? <Tab value="plans" label={planText.title} /> : null}
         {canSeeWarehouses ? <Tab value="warehouses" label="Warehouses" /> : null}
         {canSeeReceipts ? <Tab value="receipts" label="Goods Receipts" /> : null}
-        {canSeeStock ? <Tab value="stock" label="Stock Balance" /> : null}
+        {canSeeStock ? <Tab value="stock" label={stockTabLabels[locale].stock} /> : null}
         {canSeeMinimums ? <Tab value="minimums" label="Minimum Stock Alerts" /> : null}
-        {canSeeCounts ? <Tab value="counts" label="Stock Counts" /> : null}
+        {canSeeCounts ? <Tab value="counts" label={stockTabLabels[locale].counts} /> : null}
         {canSeeReservations ? <Tab value="reservations" label="Reservations" /> : null}
         {canSeeIssues ? <Tab value="issues" label="Material Issues" /> : null}
         {canSeeReturns ? <Tab value="returns" label="Material Returns" /> : null}

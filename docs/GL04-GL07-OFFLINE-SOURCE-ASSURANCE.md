@@ -23,3 +23,11 @@ Repeated actual CI failures reached `prepare-legacy-validation.sh` before the ep
 **Independent decorator P2 correction:** route, permission and method/class guard checks now inspect actual TypeScript decorator syntax and each method's owning class. Commented-out decorators, comment/string lookalikes, guards on another class, ambiguous routes and malformed source cannot certify the inspected route. The original comment false-pass is reproduced by a failing regression; method/class/comment/parse negatives and active class guards are checked after the correction. Source inspection still does not certify runtime authorization or real role grants.
 
 Workflow readback is conservative and scoped to the repository's existing top-level block mappings (`on`, `jobs`, `permissions`) and their direct children. Similarly named environment/nested values cannot stand in for the validate job or read-only permission. Unknown/inline/aliased layouts require reconciliation and fail closed; the checker is not a general YAML evaluator or actual GitHub enforcement proof. A nested-decoy regression fails before and passes after the correction.
+
+## Whole-API route protection
+
+`--check` and its test also inspect every route in `apps/api/src`. Each must sign the user in (`AuthGuard`), then check a declared permission (`PermissionGuard` with `RequirePermissions`), and use `CsrfGuard` when it writes. `PermissionGuard` admits any signed-in user when a handler declares no permission, so a forgotten declaration would otherwise go unnoticed.
+
+`ROUTE_EXCEPTIONS` lists the reviewed handlers that differ: public login and health, session-only account routes, and routes whose service checks the live permission and scope. Matching is exact: a new undeclared route, or an exception that no longer exists, fails. Add an exception only after reading the service check.
+
+This is a source check. It does not prove service logic, actual users or grants.

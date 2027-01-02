@@ -1,6 +1,6 @@
 // INF02: read-only age monitoring for a previously authenticated, independently pinned encrypted set.
 import {createHash} from 'node:crypto';
-import {constants} from 'node:fs';
+import {constants,realpathSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -40,7 +40,7 @@ export async function checkEncryptedCopyFreshness({root,receiptSha256,expectedFi
   return {status:'PINNED_COPY_CAPTURE_WITHIN_24H',captureAgeSeconds:Math.floor(age/1000),...clock,receiptSha256,expectedFingerprint,contentAuthenticated:false,offsiteLocationVerified:false,restoreVerified:false,productionAuthorized:false};
  }catch{return hold('FRESHNESS_COPY_UNVERIFIED');}
 }
-if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+if(process.argv[1]&&pathToFileURL(realpathSync(process.argv[1])).href===import.meta.url){
  const [root,receiptSha256,expectedFingerprint,expectedRelease]=process.argv.slice(2);
  const result=process.argv.length===6?await checkEncryptedCopyFreshness({root,receiptSha256,expectedFingerprint,expectedRelease}):hold('FRESHNESS_INPUT_INVALID');
  console.log(JSON.stringify(result));if(result.status==='HOLD')process.exitCode=1;

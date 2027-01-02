@@ -1330,7 +1330,7 @@ export class SubcontractsClaimsService {
     // ON CONFLICT semantics behind createMany(skipDuplicates) make this
     // bootstrap race-safe; NumberSequenceService.next() then locks and validates
     // the retained reserved policy before allocating a value.
-    await this.prisma.numberSequence.createMany({
+    await this.prisma.$transaction((tx) => tx.numberSequence.createMany({
       data: [
         {
           companyId,
@@ -1342,7 +1342,7 @@ export class SubcontractsClaimsService {
         },
       ],
       skipDuplicates: true,
-    });
+    }));
   }
 
   private async visibleAgreement(

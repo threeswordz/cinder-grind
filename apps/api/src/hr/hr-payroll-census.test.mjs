@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {readPayrollOvertimeCensus as census} from './dist/hr-payroll-census.js';
-import {preparePayrollOvertimeSource as prepare} from './dist/hr-payroll-source-readiness.js';
-import {confirmedPayrollPeriod,decodePayrollEvidence} from './dist/hr-payroll-canonical-input.js';
+import {readPayrollOvertimeCensus as census} from '../../dist/hr/hr-payroll-census.js';
+import {preparePayrollOvertimeSource as prepare} from '../../dist/hr/hr-payroll-source-readiness.js';
+import {confirmedPayrollPeriod,decodePayrollEvidence} from '../../dist/hr/hr-payroll-canonical-input.js';
 const period=confirmedPayrollPeriod('2026-12-01');
 function fixture(fn){
  const db=new DatabaseSync(':memory:');

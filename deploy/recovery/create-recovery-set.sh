@@ -53,10 +53,10 @@ chmod 600 "$set_dir/database.dump"
 # historical CHECK origins; a restored target must provision its own fresh key.
 assert_xp_check_keyless_archive "$set_dir/database.dump"
 
-tar --create --gzip --directory="$STORAGE_ROOT" --file="$set_dir/documents.tar.gz" .
+LC_ALL=C TAR_OPTIONS= tar --create --gzip --directory="$STORAGE_ROOT" --file="$set_dir/documents.tar.gz" .
 chmod 600 "$set_dir/documents.tar.gz"
 
-document_file_count="$(find "$STORAGE_ROOT" -type f | wc -l | tr -d ' ')"
+document_file_count="$(find "$STORAGE_ROOT" -type f -print0 | tr -cd '\000' | wc -c | tr -d ' ')"
 postgres_server_version="$(
   PGPASSFILE="$source_pgpass_file"     psql "$native_database_url" --no-psqlrc --tuples-only --no-align --command='SHOW server_version' |
     tr -d '\r\n'
@@ -65,9 +65,9 @@ pg_dump_version="$(pg_dump --version | tr -d '\r\n')"
 
 RECOVERY_SET_ID="$recovery_set_id" RECOVERY_CREATED_AT="$created_at" RECOVERY_DOCUMENT_FILE_COUNT="$document_file_count" POSTGRES_SERVER_VERSION="$postgres_server_version" PG_DUMP_VERSION="$pg_dump_version" node "$RECOVERY_DIR/manifest.mjs" create "$set_dir" >/dev/null
 
-printf '%s\n' "$recovery_set_id" > "$set_dir/RECOVERY-SET.READY"
-chmod 600 "$set_dir/RECOVERY-SET.READY"
-node "$RECOVERY_DIR/manifest.mjs" verify "$set_dir"
+# Only expose a completed marker after the actual archive and paired artifact
+# evidence pass. The seal operation publishes exclusively (no overwrite).
+node "$RECOVERY_DIR/manifest.mjs" seal "$set_dir"
 capture_verified=YES
 
 cleanup_recovery

@@ -19,13 +19,39 @@ import {OperationalSettlementReviewService} from './operational-settlement-revie
 import {OperationalBankReviewService} from './operational-bank-review.service';
 import {OperationalCloseReviewService} from './operational-close-review.service';
 import {OperationalCloseReviewController} from './operational-close-review.controller';
+import {AuditModule} from '../audit/audit.module';
+import {HrPrivateCrypto} from '../hr/hr-private-crypto';
+import {PayrollBankTransfers} from '../payroll/payroll-bank-transfers';
+import {LedgerBookController} from './ledger-book.controller';
+import {LedgerBookService} from './ledger-book.service';
+import {LedgerEntryController} from './ledger-entry.controller';
+import {LedgerEntryService} from './ledger-entry.service';
+import {TaxRecordService} from '../finance/tax-record.service';
+import {DocumentsService} from '../documents/documents.service';
+import {DocumentStorage} from '../documents/document-storage';
+import {DocumentPolicyService} from '../documents/document-policy.service';
+import {LocalDocumentStorage} from '../documents/local-document-storage.service';
+import {TaxLedgerReconciliationController} from './tax-ledger-reconciliation.controller';
+import {TaxLedgerReconciliationService} from './tax-ledger-reconciliation.service';
 
 // Explicit disposable composition. Do not import into AppModule before
 // independent runtime admission and real policy/permission authorization.
 @Module({
- imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController],
+ imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule,AuditModule],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController,TaxLedgerReconciliationController],
  providers:[
+  LedgerEntryService,
+  LedgerBookService,
+  // Compares the Finance tax records with the ledger; reads only.
+  // Canonical evidence authorization, without mounting Documents controllers
+  // or importing the regular active Finance module into the held composition.
+  DocumentsService,
+  DocumentPolicyService,
+  {provide:DocumentStorage,useClass:LocalDocumentStorage},
+  TaxRecordService,
+  TaxLedgerReconciliationService,
+  // Bank totals only; no Payroll route is part of this composition.
+  {provide:PayrollBankTransfers,useFactory:()=>new PayrollBankTransfers(new HrPrivateCrypto())},
   {provide:OperationalSettlementReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalSettlementReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalBankReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalBankReviewService(p,a),inject:[PrismaService,ProjectAccessService]},
   {provide:OperationalInvoiceRuleService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalInvoiceRuleService(p,a),inject:[PrismaService,ProjectAccessService]},

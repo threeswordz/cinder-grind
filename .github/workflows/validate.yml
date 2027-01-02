@@ -504,6 +504,8 @@ jobs:
         run: node deploy/uat/v12-empty-recovery-ci.mjs
       - name: Validate workspace
         run: node deploy/uat/validate-isolated.mjs --engine docker
+      - name: Rehearse populated current-main business upgrade and backup restore
+        run: node deploy/release-candidate/main-business-upgrade-rehearsal.mjs
       - name: Verify bounded Finance HR recovery and launch delta
         run: |
           node --test apps/web/src/finance/payment-run-history-pagination-r8.test.mjs apps/web/src/finance/finance-balance-summary.test.mjs apps/web/src/hr/hr-attendance-correction-policy.test.mjs
@@ -533,6 +535,9 @@ jobs:
           node deploy/uat/payment-r15-create-browser.mjs
           node --test apps/web/src/finance/invoice-workflow-command.test.mjs
           node deploy/uat/invoice-workflow-recovery-browser.mjs
+          # Existing suites that no workflow ran. The smoke files share a temp-directory census, so run them serially.
+          node --test --test-concurrency=1 deploy/infra/r10-smoke-rehearsal.test.mjs deploy/infra/r11-smoke-integration.test.mjs deploy/infra/r12-production-smoke.test.mjs deploy/infra/r13-backend-smoke.test.mjs
+          node --test deploy/uat/data-master-intake.test.mjs deploy/uat/data-master-staged-plan.test.mjs deploy/uat/data-onboarding-authority-reconcile.test.mjs deploy/uat/data-onboarding-owned-readback.test.mjs deploy/uat/data-onboarding-integrated-readback.test.mjs
       - name: Verify synthetic actors and actual authenticated browser on isolated PostgreSQL
         run: node deploy/uat/prototype-actors-native.mjs
       - name: Verify bounded material HTTP compatibility on unique disposable PostgreSQL

@@ -291,15 +291,24 @@ test('V0.3-A BOQ/Budget preserves draft snapshots, approval history and reportin
       (error: unknown) => error instanceof UnprocessableEntityException,
     );
 
+    const revisionRequestBefore = new Date();
     const draft1 = await service.createRevisionDraft(
       { auth: makerAuth },
       project.id,
       'Original Budget',
     );
+    const revisionRequestAfter = new Date();
+    assert.ok(
+      revisionRequestBefore <= revisionRequestAfter &&
+        revisionRequestBefore.getUTCFullYear() === revisionRequestAfter.getUTCFullYear(),
+      'Budget Revision UTC request timing was ambiguous.',
+    );
     assert.equal(draft1.lifecycleState, 'DRAFT');
     assert.equal(draft1.revisionNo, 1);
     assert.equal(draft1.lineCount, 1);
-    assert.match(draft1.revisionNumber, /^BR26-\d{3}$/);
+    assert.equal(draft1.revisionNumber.length, 8);
+    assert.match(draft1.revisionNumber,
+      new RegExp('^BR' + String(revisionRequestBefore.getUTCFullYear()).slice(-2) + '-\\d{3}$'));
 
     await service.updateItem(
       { auth: makerAuth },
