@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, StreamableFile, UnprocessableEntityException, UseGuards } from '@nestjs/common';
 
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthenticatedRequest } from '../auth/auth.types';
@@ -31,6 +31,20 @@ export class LedgerBookController {
   @RequirePermissions(...LEDGER_VIEW)
   async period(@Req() r: AuthenticatedRequest, @Param('id', uuid()) id: string) {
     return { data: await this.service.period(context(r).auth, id) };
+  }
+  @Get('periods/:id/statements')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions(...LEDGER_VIEW)
+  async statements(@Req() r: AuthenticatedRequest, @Param('id', uuid()) id: string) {
+    return { data: await this.service.statements(context(r).auth, id) };
+  }
+  @Get('periods/:id/statements/workbook')
+  @Header('Cache-Control', 'private, no-store')
+  @RequirePermissions(...LEDGER_VIEW)
+  async workbook(@Req() r: AuthenticatedRequest, @Param('id', uuid()) id: string, @Query('review') review: unknown) {
+    if (typeof review !== 'string' || !/^[0-9a-f]{64}$/.test(review)) throw new UnprocessableEntityException({ code: 'LEDGER_REPORT_REVIEW_REQUIRED', detail: 'Reload the figures and download again.' });
+    const file = await this.service.statementsWorkbook(context(r), id, review);
+    return new StreamableFile(file.bytes, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', disposition: 'attachment; filename="' + file.fileName + '"' });
   }
   @Post('requests')
   @UseGuards(CsrfGuard)

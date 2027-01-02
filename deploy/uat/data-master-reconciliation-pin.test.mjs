@@ -27,3 +27,15 @@ test('invalid pin, company, bundle, target values or held plan cannot produce ma
  const held={status:'HOLD',issues:[{code:'CONFLICT'}]};assert.deepEqual(bindMasterPlan({...f,plan:held}),held);
  assert.equal(bindMasterPlan({...f,plan:{...f.plan,writeCount:1}}).issues[0].code,'MASTER_PLAN_INVALID');
 });
+
+test('owned target pin binds exact fixture identity and physical Company UUID, not merely matching logical data',()=>{
+ const f={...fixture(),targetIdentity:{identity:'a'.repeat(32),companyId:'11111111-1111-4111-8111-111111111111'}};
+ const p=bindMasterPlan(f);assert.equal(p.pinStatus,'CREATED');assert.equal(bindMasterPlan(compare(f,p)).pinStatus,'MATCHED');
+ for(const targetIdentity of [{...f.targetIdentity,identity:'b'.repeat(32)},{...f.targetIdentity,companyId:'22222222-2222-4222-8222-222222222222'}]){
+  assert.equal(bindMasterPlan({...compare(f,p),targetIdentity}).issues[0].code,'MASTER_TARGET_PIN_MISMATCH');
+ }
+ assert.equal(bindMasterPlan({...f,targetIdentity:{identity:'invalid',companyId:f.targetIdentity.companyId}}).issues[0].code,'MASTER_TARGET_FINGERPRINT_INVALID');
+ const unscoped=bindMasterPlan(fixture());assert.notEqual(unscoped.targetFingerprint,p.targetFingerprint);
+ assert.equal(bindMasterPlan(compare(f,unscoped)).issues[0].code,'MASTER_TARGET_PIN_MISMATCH');
+ assert.doesNotMatch(JSON.stringify(p),/11111111|aaaaaaaaaaaaaaaa/);
+});

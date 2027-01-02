@@ -169,13 +169,20 @@ export function inspectRouteProtection(sources,exceptions=ROUTE_EXCEPTIONS){
      .flatMap(call=>[...call.arguments]).map(arg=>ts.isIdentifier(arg)?arg.text:'');
     const permission=[...decoratorCalls(node,'RequirePermissions'),...decoratorCalls(method,'RequirePermissions')].some(call=>call.arguments.length);
     const exception=exceptions.get(key),auth=guards.indexOf('AuthGuard'),guard=guards.indexOf('PermissionGuard');
+    const classAny=decoratorCalls(node,'RequireAnyPermissions'),methodAny=decoratorCalls(method,'RequireAnyPermissions');
+    const alternatives=methodAny.length===1?[...methodAny[0].arguments]:[];
+    const validAny=classAny.length===0&&methodAny.length===1&&alternatives.length>0&&
+     alternatives.every(arg=>ts.isStringLiteral(arg)&&arg.text.length>0&&arg.text.trim()===arg.text)&&
+     new Set(alternatives.map(arg=>arg.text)).size===alternatives.length;
+    if(classAny.length||(methodAny.length&&!validAny))fail('ANY_PERMISSION_DECLARATION_INVALID');
+    if(exception&&(classAny.length||methodAny.length))fail('ANY_PERMISSION_ON_EXCEPTION');
     if(exception==='PUBLIC')continue;
     if(auth<0)fail('AUTH_GUARD_MISSING');
     if(verbs.some(verb=>writes.includes(verb))&&!guards.includes('CsrfGuard'))fail('CSRF_GUARD_MISSING');
     if(exception)continue;
     if(guard<0)fail('PERMISSION_GUARD_MISSING');
     else if(guard<auth)fail('PERMISSION_GUARD_BEFORE_AUTH');
-    if(!permission)fail('PERMISSION_NOT_DECLARED');
+    if(!permission&&!validAny)fail('PERMISSION_NOT_DECLARED');
    }
    ts.forEachChild(node,visit);
   };

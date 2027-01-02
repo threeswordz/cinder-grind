@@ -118,6 +118,31 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     assert.deepEqual([wht.totals.count, wht.totals.tax, wht.rows.filter((row: any) => row.cancelled).map((row: any) => row.id), (await read('wht-paid', loser)).actions], [1, '15.00', [loser], ['remove']]);
     await db.systemSetting.create({ data: { companyId: company.id, settingKey: 'finance.company_tax_identity', settingValue: { taxId: '0000000000000', address: 'Synthetic address' } } });
     assert.deepEqual((await read('wht-paid', winner)).company, { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' });
+    // Printed vouchers take their heading from the signed-in Company, and name only a Project the person may open.
+    assert.deepEqual(await call('document-heading?projectId=' + a.id, porn), { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: { projectCode: a.projectCode, projectName: a.projectName } });
+    assert.equal((await call('document-heading', outsider)).project, null);
+    await call('document-heading?projectId=' + a.id, outsider, undefined, 403); await call('document-heading?projectId=x', porn, undefined, 422); await call('document-heading', null, undefined, 401);
+    // Any one voucher screen is enough; another finance permission is not.
+    for (const code of ['payment', 'petty_cash', 'reimbursement']) {
+      const permissionCode = 'finance.' + code + '.view';
+      const printer = await actor('PRINT_' + code.toUpperCase(), [permissionCode], a.id);
+      const heading = await call('document-heading', printer);
+      assert.equal(heading.company.taxId, '0000000000000');
+      assert.deepEqual(heading, { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: null });
+      assert.deepEqual(await call('document-heading?projectId=' + a.id, printer), { company: heading.company, project: { projectCode: a.projectCode, projectName: a.projectName } });
+      await call('document-heading?projectId=' + b.id, printer, undefined, 403);
+      const response = await fetch(base + '/finance/document-heading', { headers: { cookie: 'erp_session=' + printer.issued.sessionToken } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'private, no-store');
+      assert.deepEqual((await response.json() as any).data, heading);
+      assert.equal((await db.rolePermission.deleteMany({ where: { roleId: printer.role.id, permission: { permissionCode } } })).count, 1);
+      await call('document-heading', printer, undefined, 403);
+      await call('document-heading?projectId=' + a.id, printer, undefined, 403);
+    }
+    const allProjectsOnly = await actor('ALL_PROJECTS_ONLY', ['projects.access_all'], a.id);
+    await call('document-heading', allProjectsOnly, undefined, 403);
+    await call('document-heading?projectId=' + a.id, allProjectsOnly, undefined, 403);
+    await call('document-heading', nobody, undefined, 403); await call('document-heading?projectId=' + a.id, nobody, undefined, 403);
 
     // Customer side: output VAT on an issued invoice, and tax the customer withheld needs the certificate.
     const sale = await clients.create({ auth: porn.auth }, a.id, { customerId: a.customerId!, invoiceDate: new Date('2026-01-10'), createKey: randomUUID(), lines: [{ description: 'Synthetic', amount: new Prisma.Decimal('1070.00') }] } as never);
@@ -167,6 +192,13 @@ test('ACC01.3 tax papers are kept once, add up to their source, and give one rep
     const clerk = await actor('BILLSONLY', [bills + 'view', bills + 'edit', 'documents.document.view'], a.id);
     await send('input-vat', five, 'record', clerk, 0, chosen(await linked('PAYMENT', third)), 422);
     const foreign = await db.company.create({ data: { companyCode: 'FOR' + tag, companyName: 'Other company' } });
+    const foreignCustomer = await db.customer.create({ data: { companyId: foreign.id, customerCode: 'FOR' + tag, customerName: 'Foreign customer' } });
+    const foreignProject = await db.project.create({ data: { companyId: foreign.id, customerId: foreignCustomer.id, projectCode: 'FOR' + tag, projectName: 'Foreign project', contractValue: '1000.00', plannedStartDate: new Date('2026-01-01'), plannedCompletionDate: new Date('2026-12-31') } });
+    await db.systemSetting.create({ data: { companyId: foreign.id, settingKey: 'finance.company_tax_identity', settingValue: { taxId: '9999999999999', address: 'Foreign address' } } });
+    const foreignHeading = await call('document-heading?projectId=' + foreignProject.id, porn, undefined, 404);
+    assert.equal(foreignHeading.code, 'PROJECT_NOT_FOUND');
+    assert.ok(!JSON.stringify(foreignHeading).includes('Foreign project'));
+    assert.deepEqual(await call('document-heading?companyId=' + foreign.id, porn), { company: { name: 'Synthetic tax company', taxId: '0000000000000', address: 'Synthetic address' }, project: null });
     const theirPaper = await db.document.create({ data: { companyId: foreign.id, documentTypeId: type.id, fileName: 'paper.pdf', storageProvider: 'LOCAL', storageKey: randomUUID(), mimeType: 'application/pdf', fileSizeBytes: 1, uploadedByUserId: porn.user.id, checksum: '0'.repeat(64) } });
     await send('input-vat', five, 'record', porn, 0, chosen(theirPaper.id), 422);
     await db.documentLink.create({ data: { documentId: secret, entityType: 'BOQ', entityId: boq.id, linkedByUserId: porn.user.id } });

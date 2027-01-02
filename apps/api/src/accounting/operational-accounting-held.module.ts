@@ -26,15 +26,30 @@ import {LedgerBookController} from './ledger-book.controller';
 import {LedgerBookService} from './ledger-book.service';
 import {LedgerEntryController} from './ledger-entry.controller';
 import {LedgerEntryService} from './ledger-entry.service';
+import {TaxRecordService} from '../finance/tax-record.service';
+import {DocumentsService} from '../documents/documents.service';
+import {DocumentStorage} from '../documents/document-storage';
+import {DocumentPolicyService} from '../documents/document-policy.service';
+import {LocalDocumentStorage} from '../documents/local-document-storage.service';
+import {TaxLedgerReconciliationController} from './tax-ledger-reconciliation.controller';
+import {TaxLedgerReconciliationService} from './tax-ledger-reconciliation.service';
 
 // Explicit disposable composition. Do not import into AppModule before
 // independent runtime admission and real policy/permission authorization.
 @Module({
  imports:[PrismaModule,AuthModule,AuthorizationModule,ProjectsModule,AuditModule],
- controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController],
+ controllers:[OperationalAccountingController,OperationalFinancialReviewController,OperationalCloseReviewController,LedgerEntryController,LedgerBookController,TaxLedgerReconciliationController],
  providers:[
   LedgerEntryService,
   LedgerBookService,
+  // Compares the Finance tax records with the ledger; reads only.
+  // Canonical evidence authorization, without mounting Documents controllers
+  // or importing the regular active Finance module into the held composition.
+  DocumentsService,
+  DocumentPolicyService,
+  {provide:DocumentStorage,useClass:LocalDocumentStorage},
+  TaxRecordService,
+  TaxLedgerReconciliationService,
   // Bank totals only; no Payroll route is part of this composition.
   {provide:PayrollBankTransfers,useFactory:()=>new PayrollBankTransfers(new HrPrivateCrypto())},
   {provide:OperationalSettlementReviewService,useFactory:(p:PrismaService,a:ProjectAccessService)=>new OperationalSettlementReviewService(p,a),inject:[PrismaService,ProjectAccessService]},

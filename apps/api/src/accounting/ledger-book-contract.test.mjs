@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+// The statement tests run with these, because this file is already in the API test list.
+import './ledger-book-report.test.mjs';
 import {bookDigest,bookInput,closeChecks,nextDay,trialBalanceView} from '../../dist/accounting/ledger-book-contract.js';
 const id=n=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0'),base={id:id(1),reference:' Accountant letter '};
 const accounts=(over={})=>({...base,kind:'ACCOUNTS',add:[{code:'1000',name:'Bank',accountType:'ASSET'}],stop:[],resume:[],...over});
