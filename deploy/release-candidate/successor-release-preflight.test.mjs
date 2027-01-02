@@ -1438,7 +1438,7 @@ const successorReviewBlobs = {
   'apps/api/src/hr-requests/hr-departure-contract.test.mjs': '1ee2d28a1c0df842599e8ac30b7b74e1c5aeea3c',
   'apps/api/src/hr-requests/hr-departure-contract.ts': '6406c340a4c2ce91cfbcf61e101863ca46e0ae3d',
   'apps/api/src/hr-requests/hr-departure.controller.ts': 'c5b4ab277b00ce67fe00380c3e519b9cc350d1a0',
-  'apps/api/src/hr-requests/hr-departure.integration.spec.ts': 'ab8ece41dbe9705d2ec6b08c12b996749bfe6049',
+  'apps/api/src/hr-requests/hr-departure.integration.spec.ts': '7130d179f34aaefa8f5e7bfe071d9241a63cc874',
   'apps/api/src/hr-requests/hr-departure.service.ts': '55ba33ffe3d610ef675aceb31e3690982de9d663',
   'apps/web/src/hr/DepartureChecks.tsx': '8205b71ddf4ef1397f5a40100e1e2301daec8f1d',
   'apps/web/src/hr/HrDepartures.tsx': 'aaa6fad72b267090d1096aedcaaeb6c21771b947',
